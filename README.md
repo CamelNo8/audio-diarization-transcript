@@ -105,9 +105,12 @@ uv pip install -r requirements-spark.txt   # torch 3点は +cu129 でピン済�
 
 ```bash
 # --- Spark 上で（最初の1回だけ）---
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # アクセスキーを作る
-echo "APP_API_KEY=<出てきた値>" >> .env                          # .env はコミットされない
-./spark-serve.sh --init-cert                                     # 自己署名証明書を certs/ に作る
+# アクセスキーを作って .env へ追記する（画面に出さず、改行崩れも起きない形で書く）
+printf '\nAPP_API_KEY=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+./spark-serve.sh --init-cert   # 自己署名証明書を certs/ に作る
+
+# ログインで使うキーを確認する（ブラウザに貼る値）
+grep '^APP_API_KEY=' .env | cut -d= -f2-
 
 # --- Spark 上で（起動・停止）---
 ./spark-serve.sh            # 0.0.0.0:8000 で HTTPS 起動（ログは /tmp/app.log）
@@ -125,6 +128,9 @@ Mac のブラウザで `https://<SparkのIP>:8000/` を開き、ログイン画�
   `sudo ufw allow 8000/tcp` を試し、それでも駄目なら従来の `./spark-up.sh`（トンネル）に
   戻せばそのまま使えます。
 - `certs/` は `.gitignore` 済みです（秘密鍵をコミットしないため）。
+- 起動時に「`.env` に `APP_API_KEY` がありません」と出たら、キーが読めていません。
+  `.env` の最終行に改行が無いと追記が前の行とつながってしまうため、上の `printf`（先頭に改行を入れる形）
+  を使ってください。`<` `>` で囲むと記号ごとキーになってしまうので付けないこと。
 
 #### 推論 API としてだけ使う（Path 2 / 未使用）
 

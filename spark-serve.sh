@@ -13,8 +13,9 @@
 #   ./spark-serve.sh --stop        停止
 #
 # 事前に .env へアクセスキーを入れておくこと（未設定だと誰でも入れてしまう）:
-#   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-#   echo "APP_API_KEY=<出てきた値>" >> .env
+#   printf '\nAPP_API_KEY=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" >> .env
+#   ※ 先頭の改行が要る。.env の最終行に改行が無いと、追記が前の行とつながって読めなくなる。
+#   ※ 値を < > で囲まないこと。記号ごとキーになってしまう。
 #
 # 設定は環境変数で上書き可:
 #   APP_HOST / APP_PORT / CERT_DIR / CERT_CN / HTTP_ONLY=1（HTTPSを使わない）
@@ -112,7 +113,9 @@ start_server() {
   # アクセスキーの有無を知らせる（.env は app.py 側が読む）
   if ! grep -q '^APP_API_KEY=.\+' .env 2>/dev/null; then
     err "警告: .env に APP_API_KEY がありません。認証なしで公開されます。"
-    err "       このまま続けますが、キーを設定することを強くおすすめします。"
+    err "       追記したつもりで出る場合、.env の最終行に改行が無く、前の行と"
+    err "       つながっている可能性があります。次の形で書き直してください:"
+    err "         printf '\\nAPP_API_KEY=%%s\\n' \"\$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')\" >> .env"
   fi
 
   export APP_HOST APP_PORT

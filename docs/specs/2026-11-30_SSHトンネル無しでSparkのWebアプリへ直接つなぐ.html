@@ -437,8 +437,11 @@ cd ~/yamada/dev/audio-diarization-transcript
 git pull
 
 # 2. API キーを作って .env に書く（この値はコミットされない）
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-echo "APP_API_KEY=&lt;出てきた値&gt;" &gt;&gt; .env
+#    .env の最終行に改行が無いと追記が前の行とつながるため、先頭に改行を入れて書く
+printf '\nAPP_API_KEY=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" &gt;&gt; .env
+
+#    ブラウザのログインに貼る値を確認する
+grep '^APP_API_KEY=' .env | cut -d= -f2-
 
 # 3. 自己署名証明書を作る
 ./spark-serve.sh --init-cert
