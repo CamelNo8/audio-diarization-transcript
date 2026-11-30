@@ -58,8 +58,7 @@
 <header class="page">
   <h1>SSHトンネル無しで Spark の Web アプリへ直接つなぐ</h1>
   <p class="meta">
-    作成日: 2026-11-30 ／ 状態: <span class="status doing">Mac 側は実装完了・Spark 上の作業待ち</span>
-    （2026-11-30 実装・536テスト通過） ／
+    作成日: 2026-11-30 ／ 状態: <span class="status done">完了</span>（2026-12-01 Spark 実機で確認・536テスト通過） ／
     対象: <code>app.py</code> の待ち受けアドレス・新規の簡易認証・HTTPS・起動スクリプト・README
   </p>
 </header>
@@ -376,8 +375,8 @@ Mac から確認したところ、<strong>8000番は現時点で到達できな�
     <tbody>
       <tr><td>3-1</td><td>README に新しい接続手順（Path 1 直結）と環境変数を追記</td><td><span class="status done">完了</span></td></tr>
       <tr><td>3-2</td><td>ruff を通す</td><td><span class="status done">完了</span></td></tr>
-      <tr><td>3-3</td><td>Spark で実際に起動し、Mac のブラウザから文字起こし1本を通して確認</td><td><span class="status hold">本人作業</span></td></tr>
-      <tr><td>3-4</td><td>全 ToDo 完了後、この仕様書を <code>docs/specs/archive/</code> へ移動</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-3</td><td>Spark で実際に起動し、Mac のブラウザから文字起こし1本を通して確認</td><td><span class="status done">完了</span></td></tr>
+      <tr><td>3-4</td><td>全 ToDo 完了後、この仕様書を <code>docs/specs/archive/</code> へ移動</td><td><span class="status done">完了</span></td></tr>
     </tbody>
   </table>
 </div>
@@ -460,8 +459,23 @@ Spark へは入れないため、<strong>Mac 上で HTTPS ＋ 認証を実際に
 </div>
 
 <p>
-残るのは <strong>ブラウザで実際に文字起こしを1本通す確認</strong>だけ（ToDo 3-3）。
+ブラウザから文字起こしも通ることを本人が確認した（2026-12-01）。<strong>全 ToDo 完了</strong>。
 </p>
+
+<div class="banner note">
+  <h3>Chrome の「保護されていない通信」表示について</h3>
+  <p>
+    自己署名証明書のため、アドレスバーには警告が出たままになる。これは
+    <strong>「証明書を第三者が保証していない」という意味で、通信が暗号化されていない
+    という意味ではない</strong>。アクセスキーとアップロード音声は経路上で読めない。
+  </p>
+  <p>
+    消すには証明書を Mac のキーチェーンで「常に信頼」にする必要があり、
+    有効期限の上限（398日）に合わせて毎年作り直すことになる。
+    自分しか使わないサーバーで実害が無いため、<strong>警告は出たまま運用する</strong>と決めた
+    （2026-12-01 クライアント判断）。
+  </p>
+</div>
 
 <h2>7. Spark 上で叩く手順（起きてからやること）</h2>
 
