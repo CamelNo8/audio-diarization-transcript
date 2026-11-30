@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: SSHトンネル無しでSparkのWebアプリへ直接つなぐ</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>SSHトンネル無しで Spark の Web アプリへ直接つなぐ</h1>
+  <p class="meta">
+    作成日: 2026-11-30 ／ 状態: <span class="status doing">実装中</span>（2026-11-30 承認・HTTPS を範囲に追加） ／
+    対象: <code>app.py</code> の待ち受けアドレス・新規の簡易認証・HTTPS・起動スクリプト・README
+  </p>
+</header>
+
+<h2>1. 目的</h2>
+
+<p>
+いまは <code>./spark-up.sh</code> で毎回 SSH トンネルを張ってから
+<code>http://127.0.0.1:8001</code> を開いている。これを無くし、
+<strong>ブラウザから Spark の Web アプリへ直接つなぐ</strong>。
+</p>
+
+<p>
+構成そのものは今のまま（＝重い処理も音声特徴DBも全部 Spark）。
+変えるのは「どこで待ち受けるか」と「誰が入れるか」の2点だけ。
+</p>
+
+<pre><code>【いま】
+Mac のブラウザ ──▶ 127.0.0.1:8001 ──SSHトンネル──▶ Spark の 127.0.0.1:8000
+
+【これから】
+Mac のブラウザ ──────────HTTP──────────▶ Spark の 0.0.0.0:8000</code></pre>
+
+<div class="banner info">
+  <h3>方針決定（2026-11-30 クライアント承認）</h3>
+  <ul>
+    <li>構成は <strong>今の Path 1 をそのまま直接公開</strong>する（Path 2 の API 化は採らない）。</li>
+    <li>認証は <strong>簡易 API キー／パスワード</strong>（環境変数のキーと突き合わせ、不一致なら 401）。</li>
+    <li><strong>HTTPS（自己署名証明書）を範囲に追加</strong>し、経路上の盗聴を防ぐ（2026-11-30 追記）。</li>
+  </ul>
+</div>
+
+<h2>2. 「インジェクション攻撃されない？」の調査結果</h2>
+
+<p>
+公開する前に、よくある攻撃がこのコードに通るかを実際に grep して確かめた。
+結論として<strong>既存コードにインジェクションの穴は見つからなかった</strong>。
+コーディング規約7章をすでに守っているため。
+</p>
+
+<table>
+  <thead>
+    <tr><th>攻撃</th><th>想定される入口</th><th>結果</th><th>根拠（実コード）</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>SQL インジェクション</td>
+      <td>DB クエリ</td>
+      <td class="verdict-ok">該当なし</td>
+      <td>SQL を使っていない。音声特徴DB は <code>voice_databases/</code> 配下のファイル置き場。</td>
+    </tr>
+    <tr>
+      <td>コマンドインジェクション</td>
+      <td>ffmpeg・マッチング子プロセスへのファイル名</td>
+      <td class="verdict-ok">防げている</td>
+      <td><code>shell=True</code> の使用箇所が 0 件。<code>src/common/audio.py</code> は
+          <code>subprocess.run([...])</code> のリスト渡し、<code>src/web/routes/matching.py:120</code> は
+          <code>create_subprocess_exec</code>。シェルを経由しないので <code>; rm -rf</code> 等は
+          ただのファイル名として扱われる。</td>
+    </tr>
+    <tr>
+      <td>パストラバーサル<br>（<code>../../etc/passwd</code>）</td>
+      <td><code>/download/{filename}</code>・<code>job_id</code>・出力SRT名・DB名</td>
+      <td class="verdict-ok">防げている</td>
+      <td><code>is_safe_output_name()</code>（<code>src/common/filenames.py</code>）、
+          <code>jobs.job_dir()</code> の <code>_JOB_ID_RE</code> 検証、
+          アップロード名の <code>Path(...).name</code> 剥がし、
+          <code>vdb.sanitize_name()</code>。多層で検査済み。</td>
+    </tr>
+    <tr>
+      <td>コード実行<br>（<code>eval</code> / <code>pickle</code>）</td>
+      <td>外部入力</td>
+      <td class="verdict-ok">該当なし</td>
+      <td><code>eval</code> / <code>exec</code> / <code>os.system</code> の使用箇所が 0 件。
+          <code>pickle</code> は pyannote のモデル読み込み（自分で用意したチェックポイント）だけで、
+          アップロードされたデータには使っていない。</td>
+    </tr>
+    <tr>
+      <td>XSS<br>（画面に script を埋め込む）</td>
+      <td>ファイル名・話者名・エラー文言</td>
+      <td class="verdict-ok">防げている</td>
+      <td>Jinja2 の自動エスケープが有効（<code>src/web/templating.py</code>）。
+          テンプレートで <code>| safe</code> を新たに使わない方針も明記済み。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="banner warn">
+  <h3>ただし「インジェクション以外」のリスクは新しく発生する</h3>
+  <p>
+    <code>147.157.219.31</code> は<strong>グローバルIP</strong>なので、ポートを開けると
+    世界中から到達できる。インジェクションは通らなくても、次の3つは別問題として残る。
+  </p>
+  <ol>
+    <li><strong>無認証なら誰でも使える</strong> … GPU の無断利用、<code>/databases</code> から
+        登録済み音声のダウンロード、HF トークンの間接利用。→ <strong>本仕様の API キーで塞ぐ</strong>。</li>
+    <li><strong>HTTP は平文</strong> … API キーとアップロード音声が経路上で読める。
+        → <strong>HTTPS で防ぐ（第2.1節・第3.5節）</strong>。</li>
+    <li><strong>アップロード量に上限が無い</strong> … 巨大ファイルでディスクを埋められる。
+        → 認証を突破されない限り届かないため、今回は対応しない（第6章「やらないこと」）。</li>
+  </ol>
+</div>
+
+<h3>2.1 盗聴は防げるのか（<code>.gitignore</code> との違い）</h3>
+
+<div class="banner note">
+  <h3>結論: <code>.gitignore</code> では盗聴は防げない。別の対策（HTTPS）が必要。</h3>
+</div>
+
+<p>
+2つは<strong>まったく別の経路</strong>の話なので、整理しておく。
+</p>
+
+<table>
+  <thead>
+    <tr><th></th><th>守るもの</th><th>どこを通る情報か</th><th>対策</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>.gitignore</code></td>
+      <td><code>.env</code> に書いたキーが <strong>GitHub へ公開されない</strong>こと</td>
+      <td>Spark のディスク上のファイル</td>
+      <td><code>.gitignore</code>（すでに済み）</td>
+    </tr>
+    <tr>
+      <td>盗聴（HTTP 平文）</td>
+      <td>キーと音声が <strong>ネットワークの途中で読まれない</strong>こと</td>
+      <td>Mac → Spark の通信パケット</td>
+      <td class="verdict-mid">HTTPS（今回追加）</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>
+平文 HTTP だと、キーは<strong>毎回リクエストのヘッダに載って線の上を流れる</strong>。
+ファイルがどこにも公開されていなくても、通信経路のどこか（同じLANの端末、
+学内ネットワークの機器、インターネット上の中継）で見ている人がいれば、
+そこでキーが読めてしまう。<strong>「PCを外から見られない限り大丈夫」は、ディスク上の
+ファイルについては正しいが、通信の中身には当てはまらない</strong>。
+</p>
+
+<p>
+これは HTTPS にすれば防げる。中身が暗号化されるので、経路上では読めなくなる
+（SSH トンネルがやっていたのと同じ保護を、トンネル無しで得る形）。
+</p>
+
+<h3>2.2 残るリスク（HTTPS を入れても消えないもの）</h3>
+
+<ul>
+  <li><strong>自己署名証明書なので、初回にブラウザの警告が出る</strong>
+      … 「この接続ではプライバシーが保護されません」が1回出る。自分のサーバーなので
+      詳細設定から進めてよい。これは「証明書を第三者（認証局）が保証していない」という
+      警告であって、暗号化そのものは効いている。</li>
+  <li><strong>警告を無視する運用だと、なりすましを見分けられない</strong>
+      … 厳密に防ぐには正式な証明書（＝ドメイン名が必要）が要る。学内利用では過剰なため採らない。</li>
+  <li><strong>キーが漏れたら誰でも入れる</strong> … キーは十分長い乱数にし、
+      <code>.env</code> にだけ置く（コミットしない・ログに出さない）。</li>
+</ul>
+
+<h2>3. 設計</h2>
+
+<h3>3.1 新規ファイル: <code>src/web/auth.py</code>（1機能1ファイル）</h3>
+
+<p>リクエストを通すか 401 で弾くかだけを決める部品。引数で受け取り、戻り値で返す形にする。</p>
+
+<table>
+  <thead><tr><th>項目</th><th>内容</th></tr></thead>
+  <tbody>
+    <tr><td>キーの出どころ</td><td>環境変数 <code>APP_API_KEY</code>（<code>.env</code> に書く。<code>.gitignore</code> 済み）</td></tr>
+    <tr><td>未設定のとき</td><td><strong>認証なしで通す</strong>。Mac ローカルや既存テストを壊さないため。
+        ただし外部公開アドレスで待ち受けていて未設定なら、起動時に警告ログを出す。</td></tr>
+    <tr><td>API からの渡し方</td><td>HTTP ヘッダ <code>X-API-Key: &lt;キー&gt;</code></td></tr>
+    <tr><td>ブラウザからの渡し方</td><td><code>/login</code> でキーを入力 → HttpOnly Cookie に保存。以降は Cookie で通る。</td></tr>
+    <tr><td>認証を要らない経路</td><td><code>/login</code>、<code>/static/*</code>、<code>/health</code></td></tr>
+    <tr><td>比較方法</td><td><code>hmac.compare_digest</code>（文字ごとの応答時間差からキーを推測されないため）</td></tr>
+    <tr><td>失敗時</td><td>API は 401 を返す。ブラウザは <code>/login</code> へ誘導。失敗は <code>logging</code> に残す（キー本体は出さない）。</td></tr>
+  </tbody>
+</table>
+
+<h3>3.2 <code>app.py</code>: 待ち受けアドレスを環境変数で変えられるようにする</h3>
+
+<pre><code>HOST = os.getenv("APP_HOST", "127.0.0.1")   # 既定は今まで通りローカルのみ
+PORT = int(os.getenv("APP_PORT", "8000"))</code></pre>
+
+<p>
+既定値を変えないのが肝。<code>APP_HOST=0.0.0.0</code> を<strong>明示したときだけ</strong>外に開く。
+</p>
+
+<h3>3.3 新規スクリプト: <code>spark-serve.sh</code></h3>
+
+<p>
+Spark 上で「0.0.0.0 待ち受け ＋ API キー付き」でアプリを常駐起動する。
+SSH で1回叩けば、以降は Mac 側で何も起動せずブラウザから使える。
+</p>
+
+<pre><code>ssh watalab@147.157.219.31
+cd ~/yamada/dev/audio-diarization-transcript
+./spark-serve.sh          # 起動（nohup、ログは /tmp/app.log）
+./spark-serve.sh --stop   # 停止</code></pre>
+
+<p>
+<code>spark-up.sh</code> / <code>spark-down.sh</code> は<strong>消さずに残す</strong>。
+ポートが塞がれていた場合の退避路として要る。
+</p>
+
+<h3>3.4 HTTPS（自己署名証明書）</h3>
+
+<p>
+uvicorn に証明書を渡すだけで HTTPS になる。証明書は <code>openssl</code> で Spark 上に自分で作る
+（外部サービスは不要・ネットワーク接続も不要）。
+</p>
+
+<table>
+  <thead><tr><th>項目</th><th>内容</th></tr></thead>
+  <tbody>
+    <tr><td>証明書の作り方</td><td><code>spark-serve.sh --init-cert</code> が <code>openssl req -x509</code> で
+        <code>certs/server.crt</code> / <code>certs/server.key</code> を生成（有効期限825日、IP SAN 付き）</td></tr>
+    <tr><td>置き場</td><td>リポジトリ直下 <code>certs/</code>。<strong><code>.gitignore</code> に追加</strong>して
+        秘密鍵をコミットしない</td></tr>
+    <tr><td>渡し方</td><td>環境変数 <code>APP_TLS_CERTFILE</code> / <code>APP_TLS_KEYFILE</code>。
+        両方あるときだけ HTTPS、無ければ従来どおり HTTP</td></tr>
+    <tr><td>Cookie</td><td>HTTPS のときは <code>Secure</code> 属性を付ける（平文で送られないようにする）</td></tr>
+    <tr><td>影響</td><td>画面が読む外部リソース（Google Fonts・htmx CDN）はすでに <code>https://</code> なので
+        混在コンテンツの警告は出ない</td></tr>
+  </tbody>
+</table>
+
+<p>接続先は <code>https://147.157.219.31:8000</code> になる（初回のみブラウザ警告 → 「詳細設定」から進む）。</p>
+
+<h3>3.5 ポート開放（Spark 側のネットワーク作業）</h3>
+
+<p>
+Mac から確認したところ、<strong>8000番は現時点で到達できなかった</strong>
+（ping 応答あり・22番は開放・8000番は閉）。アプリが起動していないためかもしれないが、
+学内ファイアウォールで塞がれている可能性もある。
+<strong>これが本仕様の成立条件</strong>なので、実装前の Phase 0 で確認する。
+</p>
+
+<h2>4. テスト計画（TDD）</h2>
+
+<p>新規は <code>tests/test_web_auth.py</code>。Red → Green → Refactor の順で進める。</p>
+
+<table>
+  <thead><tr><th>種別</th><th>テスト名</th></tr></thead>
+  <tbody>
+    <tr><td>正常系</td><td><code>test_正しいAPIキーをヘッダで渡すとページが開ける</code></td></tr>
+    <tr><td>正常系</td><td><code>test_ログイン画面で正しいキーを送るとCookieが設定される</code></td></tr>
+    <tr><td>異常系</td><td><code>test_APIキーが無いと401が返る</code></td></tr>
+    <tr><td>異常系</td><td><code>test_APIキーが間違っていると401が返る</code></td></tr>
+    <tr><td>境界値</td><td><code>test_APIキーが未設定なら認証なしで通る</code>（ローカル運用の互換）</td></tr>
+    <tr><td>境界値</td><td><code>test_静的ファイルとログイン画面は認証なしで取得できる</code></td></tr>
+    <tr><td>正常系</td><td><code>test_証明書が両方指定されたときだけHTTPS設定になる</code>（TLS 設定の決定ロジック）</td></tr>
+    <tr><td>境界値</td><td><code>test_証明書が片方だけならHTTPSにしない</code></td></tr>
+  </tbody>
+</table>
+
+<p>既存の 486 テストを壊していないことも併せて確認する。</p>
+
+<h2>5. ToDo</h2>
+
+<div class="banner warn">
+  <h3><span class="status hold">本人作業</span> と付いた項目について</h3>
+  <p>
+    Spark への SSH はパスワード入力が必要なため、<strong>Spark 上での作業（ポート到達確認・
+    証明書生成・実機での通し確認）は代わりに実施できない</strong>。
+    Mac 側で書けるコード・テスト・ドキュメントはすべて仕上げ、
+    Spark 上で叩くコマンドは第7章に手順としてまとめる。
+  </p>
+</div>
+
+<div class="phase">
+  <h3>Phase 0: 成立条件の確認（実装前）</h3>
+  <table>
+    <thead><tr><th>No</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>0-1</td><td>Spark で <code>APP_HOST=0.0.0.0</code> 相当の仮サーバーを立て、Mac から 8000番に届くか確認</td><td><span class="status hold">本人作業</span></td></tr>
+      <tr><td>0-2</td><td>届かない場合、Spark のファイアウォール（<code>ufw</code> 等）設定か、学内ネットワーク側の制限かを切り分け</td><td><span class="status hold">本人作業</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 1: 簡易認証（TDD）</h3>
+  <table>
+    <thead><tr><th>No</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>1-1</td><td><code>tests/test_web_auth.py</code> を書き、失敗を確認して出力を提示（Red）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-2</td><td><code>src/web/auth.py</code> を実装（Green）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-3</td><td><code>src/web/application.py</code> にミドルウェアを登録</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-4</td><td><code>templates/login.html</code> と <code>/login</code> ルートを追加</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-5</td><td>既存テスト全件を実行して回帰が無いことを確認</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 2: 起動まわり</h3>
+  <table>
+    <thead><tr><th>No</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>2-1</td><td><code>app.py</code> の <code>HOST</code> / <code>PORT</code> を環境変数化（既定値は変えない）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-2</td><td><code>app.py</code> に TLS 設定（<code>APP_TLS_CERTFILE</code> / <code>APP_TLS_KEYFILE</code>）を追加</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-3</td><td><code>certs/</code> を <code>.gitignore</code> へ追加</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-4</td><td><code>spark-serve.sh</code> を追加（証明書生成・起動・停止・状態確認）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-5</td><td><code>.env</code> に <code>APP_API_KEY</code> を生成して設定（Spark 側。値はコミットしない）</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 3: ドキュメントと実機確認</h3>
+  <table>
+    <thead><tr><th>No</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>3-1</td><td>README に新しい接続手順（Path 1 直結）と環境変数を追記</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-2</td><td>ruff を通す</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-3</td><td>Spark で実際に起動し、Mac のブラウザから文字起こし1本を通して確認</td><td><span class="status hold">本人作業</span></td></tr>
+      <tr><td>3-4</td><td>全 ToDo 完了後、この仕様書を <code>docs/specs/archive/</code> へ移動</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>6. やらないこと（今回の範囲外）</h2>
+
+<ul>
+  <li><strong>Path 2（Spark を推論APIにして Mac でWeb）の実装</strong> … 音声特徴DBを Mac へ戻す移行と、
+      Mac 側 pyannote 環境の整備が必要で、変更が大きい。今回の目的（トンネルを無くす）は Path 1 直結で足りる。</li>
+  <li><strong>正式な証明書（認証局発行）での HTTPS</strong> … ドメイン名の取得が前提になる。
+      自己署名で暗号化の目的は果たせるため採らない（第2.2節）。</li>
+  <li><strong>アップロードサイズ上限・同時実行数の制限</strong> … 認証の後ろに隠れるため、必要になってから。
+      <span class="out">（2026-11-30 判断: 範囲に加えるか迷ったが、利用者が本人のみで、
+      認証を通らないと到達できないため見送った）</span></li>
+  <li><strong>ユーザー管理（複数アカウント・権限）</strong> … 利用者が本人のみのため不要（YAGNI）。</li>
+  <li><strong>systemd 常駐化</strong> … まず <code>nohup</code> で足りるか確かめてから判断する。</li>
+</ul>
+
+<h2>7. Spark 上で叩く手順（起きてからやること）</h2>
+
+<p>Mac 側のコードは用意済みの状態から、次の順に実行する。</p>
+
+<pre><code># 1. Spark につないで最新を取り込む
+#    （起動中のサーバーがあると古いコードを掴み続けるので先に止める）
+ssh watalab@147.157.219.31
+cd ~/yamada/dev/audio-diarization-transcript
+./spark-down.sh --stop-server    # Mac 側で実行していた場合はそちらで
+git pull
+
+# 2. API キーを作って .env に書く（この値はコミットされない）
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+echo "APP_API_KEY=&lt;出てきた値&gt;" &gt;&gt; .env
+
+# 3. 自己署名証明書を作る
+./spark-serve.sh --init-cert
+
+# 4. 0.0.0.0 で HTTPS 起動
+./spark-serve.sh
+
+# 5. Mac のブラウザで開く（初回は証明書の警告 → 詳細設定から進む）
+#    https://147.157.219.31:8000/
+#    → ログイン画面が出たら 2 で作ったキーを貼る</code></pre>
+
+<div class="banner note">
+  <h3>5 でページが開かなかったら（＝ポートが塞がれている）</h3>
+  <p>
+    Spark 上で <code>sudo ufw status</code> を確認し、必要なら <code>sudo ufw allow 8000/tcp</code>。
+    それでも届かない場合は学内ネットワーク側の制限なので、<strong>従来の
+    <code>./spark-up.sh</code>（SSHトンネル）に戻せばそのまま使える</strong>。
+    今回の変更はトンネル運用を壊していない。
+  </p>
+</div>
+
+<footer class="page">
+  関連: <code>README.md</code>（Path 1 / Path 2 の説明）、
+  <code>src/spark/server.py</code>（Path 2 の推論API。今回は触らない）
+</footer>
+
+</div>
+</body>
+</html>
