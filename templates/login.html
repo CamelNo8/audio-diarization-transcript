@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}ログイン ｜ 音声 → 字幕 統合アプリ{% endblock %}
+
+{% block content %}
+<h1 class="dads-page-title">ログイン</h1>
+<p class="dads-lead">
+    このアプリを使うには、サーバーに設定されているアクセスキーが必要です。
+</p>
+
+{% if error %}
+<div class="dads-banner dads-banner--error" role="alert">
+    <div class="dads-banner__body">
+        <p class="dads-banner__title">{{ error }}</p>
+    </div>
+</div>
+{% endif %}
+
+<form class="dads-card dads-stack" method="post" action="/login">
+    <div class="dads-field">
+        <label class="dads-label" for="api-key">
+            アクセスキー<span class="dads-required">必須</span>
+        </label>
+        <input class="dads-input" type="password" id="api-key" name="api_key"
+               autocomplete="current-password" required autofocus>
+        <p class="dads-help">
+            サーバーの <code>.env</code> に設定した <code>APP_API_KEY</code> の値を入力してください。
+        </p>
+    </div>
+
+    <button class="dads-button" type="submit">ログイン</button>
+</form>
+{% endblock %}
