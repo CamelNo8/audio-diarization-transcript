@@ -110,11 +110,15 @@ start_server() {
     return 1
   fi
 
-  # アクセスキーの有無を知らせる（.env は app.py 側が読む）
-  if ! grep -q '^APP_API_KEY=.\+' .env 2>/dev/null; then
-    err "警告: .env に APP_API_KEY がありません。認証なしで公開されます。"
-    err "       追記したつもりで出る場合、.env の最終行に改行が無く、前の行と"
-    err "       つながっている可能性があります。次の形で書き直してください:"
+  # アクセスキーの有無を知らせる。
+  # 書式の解釈（引用符・空行・改行崩れ）はアプリと同じ python-dotenv に任せる。
+  # grep で .env を自前で読むと、アプリの解釈と食い違って誤検知する。
+  if ! "$PYTHON_BIN" -c 'import os, sys
+from dotenv import load_dotenv
+load_dotenv()
+sys.exit(0 if os.getenv("APP_API_KEY", "").strip() else 1)' 2>/dev/null; then
+    err "警告: APP_API_KEY が読み取れません。認証なしで公開されます。"
+    err "       次の形で .env に書き直してください（先頭の改行が要る。< > は付けない）:"
     err "         printf '\\nAPP_API_KEY=%%s\\n' \"\$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')\" >> .env"
   fi
 
