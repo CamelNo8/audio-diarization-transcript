@@ -97,6 +97,35 @@ uv pip install -r requirements-spark.txt   # torch 3点は +cu129 でピン済�
 - **音声特徴DB は Spark 上の GUI（[`/databases`](http://127.0.0.1:8001/databases)）で作成・管理**します（DB は Spark に常駐。Mac からの scp は不要）。
 - 将来は Mac 側 `app.py` をプロキシ化して Spark を完全なヘッドレス API にする構成（大規模音声特徴DB向けの埋め込みキャッシュ含む）への拡張を予定しています。
 
+#### SSH トンネル無しで直接つなぐ（Path 1 直結）
+
+毎回トンネルを張るのが面倒な場合、Spark 側を**外部公開 + HTTPS**で常駐させ、
+ブラウザから直接つなげます。構成は Path 1 と同じ（処理も音声特徴DBも Spark 側）で、
+変わるのは「どこで待ち受けるか」と「誰が入れるか」だけです。
+
+```bash
+# --- Spark 上で（最初の1回だけ）---
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # アクセスキーを作る
+echo "APP_API_KEY=<出てきた値>" >> .env                          # .env はコミットされない
+./spark-serve.sh --init-cert                                     # 自己署名証明書を certs/ に作る
+
+# --- Spark 上で（起動・停止）---
+./spark-serve.sh            # 0.0.0.0:8000 で HTTPS 起動（ログは /tmp/app.log）
+./spark-serve.sh --status   # 応答確認
+./spark-serve.sh --stop     # 停止
+```
+
+Mac のブラウザで `https://<SparkのIP>:8000/` を開き、ログイン画面でアクセスキーを入力します。
+
+- **アクセスキー（`APP_API_KEY`）が必須**です。グローバルIPに公開するため、未設定だと誰でも
+  GPU と音声特徴DB を使えてしまいます。未設定のまま起動すると警告が出ます。
+- **HTTPS は自己署名証明書**なので、初回だけブラウザの警告が出ます（「詳細設定」から進む）。
+  暗号化そのものは効いており、アクセスキーとアップロード音声は経路上で読めません。
+- **8000番が届かない場合**は学内ファイアウォールの可能性があります。Spark 上で
+  `sudo ufw allow 8000/tcp` を試し、それでも駄目なら従来の `./spark-up.sh`（トンネル）に
+  戻せばそのまま使えます。
+- `certs/` は `.gitignore` 済みです（秘密鍵をコミットしないため）。
+
 #### 推論 API としてだけ使う（Path 2 / 未使用）
 
 Spark を GUI 無しの推論 API として動かす経路も用意してあります（現在の運用は上の Path 1）。
@@ -203,6 +232,19 @@ uv run python app.py
 起動後、ブラウザで <http://127.0.0.1:8000> にアクセスします。
 （HTTPS への自動昇格で繋がらない場合は `http://` を手打ちしてください。）
 
+待ち受け先と認証は環境変数で変えられます（既定はローカルのみ・認証なし）。
+
+| 環境変数 | 既定 | 内容 |
+|---|---|---|
+| `APP_HOST` | `127.0.0.1` | 待ち受けアドレス。`0.0.0.0` にすると外部からも届く |
+| `APP_PORT` | `8000` | 待ち受けポート |
+| `APP_API_KEY` | （未設定） | 設定するとアクセスキー認証が有効になる。未設定なら素通し |
+| `APP_TLS_CERTFILE` | （未設定） | HTTPS 証明書のパス。鍵と**両方**そろったときだけ HTTPS になる |
+| `APP_TLS_KEYFILE` | （未設定） | HTTPS 秘密鍵のパス |
+
+認証が有効なとき、ブラウザは `/login` でキーを1回入力すれば Cookie に記憶されます。
+API から叩く場合は HTTP ヘッダ `X-API-Key` に渡してください。
+
 UI は**手順ごとに1画面**です。画面の上にあるステップ表示で現在位置が分かります。
 
 | URL | 画面 | 内容 |
@@ -212,6 +254,7 @@ UI は**手順ごとに1画面**です。画面の上にあるステップ表示
 | `/generation?csv=...` | **Step 3: 字幕生成** | 編集済み対応表 CSV から字幕 SRT を生成（`src/subtitle_gen.py`）。 |
 | `/databases` | 音声特徴データベース管理 | DB の作成・話者の追加・リネーム・トリミング・削除。 |
 | `/unknowns/{job_id}` | 未登録話者のラベル付け | Step 1 で Unknown になったクラスタに名前を付ける。 |
+| `/login` | ログイン | `APP_API_KEY` が設定されているときだけ使う。キーを入力して Cookie に記憶させる。 |
 
 **手順のつなぎ方**: Step 1 の完了パネルにある「Step 2 へ進む」を押すと、ジョブ ID（`?job_id=`）を付けて
 Step 2 へ移ります。Step 2 はそのジョブの SRT を自動で使うので、SRT を選び直す必要はありません。
@@ -366,7 +409,8 @@ dialogue,話者B,お疲れ様です
 audio-diarization-transcript/
 ├── main.py                     # CLI のエントリポイント（実体は src/cli/）
 ├── app.py                      # Web のエントリポイント（実体は src/web/）
-├── spark-up.sh / -down.sh / -logs.sh   # Spark 上の app.py を Mac から操作する
+├── spark-up.sh / -down.sh / -logs.sh   # Spark 上の app.py を Mac から操作する（SSHトンネル）
+├── spark-serve.sh              # Spark 上で外部公開+HTTPS 常駐させる（トンネル無し運用）
 ├── src/
 │   ├── transcription.py        # ★窓口1 映像/音声 → 文字起こしSRT
 │   ├── speaker_verification.py # ★窓口2 区間 × 音声特徴DB → 話者名
@@ -405,14 +449,16 @@ audio-diarization-transcript/
 │   │   └── report.py           #   マッチ結果の CSV 出力・集計表示
 │   ├── voice_db/registry.py    # 音声特徴データベース（作成・話者の追加/削除/改名）
 │   ├── web/                    # FastAPI + htmx の Web アプリ層（窓口を呼ぶだけ）
-│   │   ├── application.py      #   ルータ登録（create_app）
+│   │   ├── application.py      #   ルータ登録（create_app）＋認証ミドルウェア
+│   │   ├── auth.py             #   アクセスキー認証（APP_API_KEY。未設定なら素通し）
+│   │   ├── serving.py          #   待ち受けアドレス・ポート・HTTPS の決定
 │   │   ├── templating.py       #   Jinja2 環境とエラー表示
 │   │   ├── storage.py          #   temp/ への保存とパス解決
 │   │   ├── jobs.py             #   ジョブの発行・永続化・進捗・CSV再ラベル
 │   │   ├── log_capture.py      #   処理ログの捕捉（失敗時のエラー表示用）
 │   │   ├── forms.py            #   フォーム値のパース・HFトークンの解決
 │   │   ├── errors.py           #   そのまま画面に出す入力エラー
-│   │   └── routes/             #   pages / transcription / matching /
+│   │   └── routes/             #   pages / login / transcription / matching /
 │   │                           #   generation / databases / unknowns
 │   └── spark/                  # DGX Spark へ推論をオフロードする API
 │                               #   （Path 2。**現在未使用**のまま維持している）

@@ -17,3 +17,4 @@ embedding_cache/
 temp/
 .DS_Store
 **/.DS_Store
+certs/

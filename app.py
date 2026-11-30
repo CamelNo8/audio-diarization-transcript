@@ -37,11 +37,12 @@ from src.web.application import app  # noqa: E402
 #: ``uvicorn app:app`` から名前で参照されるため、明示的に再公開する。
 __all__ = ["app"]
 
-#: 開発用に待ち受けるアドレスとポート。
-HOST = "127.0.0.1"
-PORT = 8000
-
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app:app", host=HOST, port=PORT, reload=False)
+    from src.web.serving import resolve_server_options
+
+    # 待ち受け先は環境変数で決まる。既定はローカルのみ（src/web/serving.py）
+    options = resolve_server_options()
+    logger.info(f"起動します: {options.url}")
+    uvicorn.run("app:app", reload=False, **options.as_uvicorn_kwargs())
