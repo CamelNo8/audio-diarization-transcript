@@ -335,8 +335,8 @@ Mac から確認したところ、<strong>8000番は現時点で到達できな�
   <table>
     <thead><tr><th>No</th><th>内容</th><th>状態</th></tr></thead>
     <tbody>
-      <tr><td>0-1</td><td>Spark で <code>APP_HOST=0.0.0.0</code> 相当の仮サーバーを立て、Mac から 8000番に届くか確認</td><td><span class="status hold">本人作業</span></td></tr>
-      <tr><td>0-2</td><td>届かない場合、Spark のファイアウォール（<code>ufw</code> 等）設定か、学内ネットワーク側の制限かを切り分け</td><td><span class="status hold">本人作業</span></td></tr>
+      <tr><td>0-1</td><td>Spark で <code>APP_HOST=0.0.0.0</code> 相当の仮サーバーを立て、Mac から 8000番に届くか確認</td><td><span class="status done">完了</span></td></tr>
+      <tr><td>0-2</td><td>届かない場合、Spark のファイアウォール（<code>ufw</code> 等）設定か、学内ネットワーク側の制限かを切り分け</td><td><span class="status done">不要</span></td></tr>
     </tbody>
   </table>
 </div>
@@ -364,7 +364,7 @@ Mac から確認したところ、<strong>8000番は現時点で到達できな�
       <tr><td>2-2</td><td><code>app.py</code> に TLS 設定（<code>APP_TLS_CERTFILE</code> / <code>APP_TLS_KEYFILE</code>）を追加</td><td><span class="status done">完了</span></td></tr>
       <tr><td>2-3</td><td><code>certs/</code> を <code>.gitignore</code> へ追加</td><td><span class="status done">完了</span></td></tr>
       <tr><td>2-4</td><td><code>spark-serve.sh</code> を追加（証明書生成・起動・停止・状態確認）</td><td><span class="status done">完了</span></td></tr>
-      <tr><td>2-5</td><td><code>.env</code> に <code>APP_API_KEY</code> を生成して設定（Spark 側。値はコミットしない）</td><td><span class="status hold">本人作業</span></td></tr>
+      <tr><td>2-5</td><td><code>.env</code> に <code>APP_API_KEY</code> を生成して設定（Spark 側。値はコミットしない）</td><td><span class="status done">完了</span></td></tr>
     </tbody>
   </table>
 </div>
@@ -420,9 +420,47 @@ Spark へは入れないため、<strong>Mac 上で HTTPS ＋ 認証を実際に
   </tbody>
 </table>
 
+<h2>6.2 実施記録（2026-12-01・Spark 実機）</h2>
+
+<p>Spark で <code>spark-serve.sh</code> を起動し、Mac から実際に叩いて確認した。</p>
+
+<table>
+  <thead><tr><th>確認したこと</th><th>結果</th></tr></thead>
+  <tbody>
+    <tr><td>8000番ポートが Mac から届く</td><td class="verdict-ok">OK（<code>8000 OPEN</code>。ファイアウォールの追加設定は不要だった）</td></tr>
+    <tr><td>HTTPS で応答する</td><td class="verdict-ok">OK（自己署名のため証明書の警告は出る）</td></tr>
+    <tr><td>キー無しでトップを開く</td><td class="verdict-ok">303 → <code>/login</code></td></tr>
+    <tr><td>キー無しで POST する</td><td class="verdict-ok">401</td></tr>
+    <tr><td>ログイン画面が出る</td><td class="verdict-ok">200</td></tr>
+  </tbody>
+</table>
+
+<div class="banner warn">
+  <h3>つまずいた点: 起動時の「APP_API_KEY がありません」は誤検知だった</h3>
+  <p>
+    <code>.env</code> を <code>grep</code> で自前に読んで判定していたため、アプリ本体
+    （python-dotenv）の解釈と食い違って警告が出ていた。認証自体は最初から効いていた。
+    判定を <code>load_dotenv</code> に任せる形へ直した（commit <code>b69ebe4</code>）。
+  </p>
+  <p>
+    あわせて、<code>.env</code> への追記手順を <code>echo</code> から
+    先頭に改行を入れる <code>printf</code> 形に変更した（最終行に改行が無いと前の行と
+    つながるため）。<code>&lt;</code> <code>&gt;</code> で囲まない旨も明記した。
+  </p>
+</div>
+
+<div class="banner note">
+  <h3>Mac 側のプロキシに注意</h3>
+  <p>
+    Mac のシェルに学内プロキシ（<code>HTTPS_PROXY</code>）が設定されていると、
+    Spark へ直接つなぐ通信までプロキシ経由になり <code>403</code> で蹴られる。
+    <code>curl</code> なら <code>--noproxy '*'</code>、ブラウザならプロキシ除外リストに
+    <code>147.157.219.31</code> を入れる。
+  </p>
+</div>
+
 <p>
-未確認なのは <strong>Spark 上での動作と、8000番ポートが外から届くかどうか</strong>の2点だけ
-（第7章の手順で確かめる）。
+残るのは <strong>ブラウザで実際に文字起こしを1本通す確認</strong>だけ（ToDo 3-3）。
 </p>
 
 <h2>7. Spark 上で叩く手順（起きてからやること）</h2>
