@@ -29,7 +29,11 @@ from src.diarization.pipeline import (
     select_device,
     unwrap_diarization,
 )
-from src.diarization import transcript, verification_log
+from src.diarization import transcript, transcript_log, verification_log
+from src.diarization.segment_timing import (
+    snap_segments_to_speech,
+    speech_regions_from_diarization,
+)
 from src.diarization.speaker_identifier import SpeakerIdentifier
 from src.diarization.vocals import extract_vocals
 from src import speaker_verification
@@ -187,7 +191,7 @@ class AudioProcessor:
 
         try:
             with self.stage_tracker.stage(STAGE_TRANSCRIPTION):
-                segments = self._transcribe()
+                segments = self._transcribe(diarization)
         except Exception as e:
             logger.error(f"Error during whisper transcription: {e}", exc_info=True)
             return False
@@ -230,19 +234,27 @@ class AudioProcessor:
             diarization, self.identifier, self.temp_wav_path, self.assignments
         )
 
-    def _transcribe(self) -> List[Dict[str, Any]]:
-        """音声全体を文字起こしし、セグメントのリストを返す。"""
+    def _transcribe(self, diarization) -> List[Dict[str, Any]]:
+        """音声全体を文字起こしし、話者分離の発話区間に詰めて返す。
+
+        whisper.cpp の区間は前後の無音やBGMを抱え込むことがあるため
+        （:mod:`src.diarization.segment_timing` 参照）、ここで端を詰める。
+        """
         result = transcribe_full(
             self.temp_wav_path,
             model_id=self.whisper_model_id,
             language=TRANSCRIPTION_LANGUAGE,
         )
-        return result.get("segments", [])
+        segments = result.get("segments", [])
+        return snap_segments_to_speech(
+            segments, speech_regions_from_diarization(diarization)
+        )
 
     def _write_transcript_csv(self, diarization, segments: List[Dict]) -> bool:
         """文字起こしセグメントに話者を割り当て、CSV へ書き出す。"""
         logger.info(f"Merging results and writing to {self.output_csv_path}...")
-        rows = transcript.build_rows(diarization, segments, self.assignments)
+        rows, log_rows = transcript.build_rows(diarization, segments, self.assignments)
+        transcript_log.write_log(log_rows)
 
         try:
             self.output_csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,7 +316,9 @@ class AudioProcessor:
             cluster_id: _representative_bounds(diarization, cluster_id)
             for cluster_id in diarization.labels()
         }
-        segments = self._merge_segments_with_clusters(diarization, self._transcribe())
+        segments = self._merge_segments_with_clusters(
+            diarization, self._transcribe(diarization)
+        )
 
         return {
             "segments": segments,

@@ -40,6 +40,10 @@ SPEAKER_MATCHING_LOG_NAME = "speaker_matching.csv"
 #: クラスタ × 登録話者すべてのコサイン距離
 SPEAKER_DISTANCES_LOG_NAME = "speaker_distances.csv"
 
+#: 分離ラベル（クラスタID）付きの文字起こし。
+#: 分離の誤りと照合の誤りを分けて測るために残す。
+DIARIZATION_TRANSCRIPT_LOG_NAME = "diarization_transcript.csv"
+
 #: 字幕マッチングで採用された対応ペア
 SUBTITLE_MATCHING_LOG_NAME = "subtitle_matching.csv"
 
@@ -86,6 +90,10 @@ REGISTRATION_TRIM_SEC = 0.5
 
 #: トリミング後に最低限残したい音声長（秒）
 REGISTRATION_MIN_REMAINING_SEC = 0.5
+
+#: 文字起こし区間を発話区間へ詰めたあと、最低限残したい長さ（秒）。
+#: これより短くなる場合は詰めない（字幕が一瞬で消えるのを防ぐ）。
+MIN_SNAPPED_SEGMENT_SEC = 0.3
 
 #: クラスタの代表区間として優先する最短の長さ（秒）。
 #: これ未満しか無いクラスタは、その中の最長区間を使う。

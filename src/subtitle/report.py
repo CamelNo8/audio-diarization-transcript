@@ -3,6 +3,12 @@
 対応表は「マッチした行」「使われなかった音声認識」「使われなかった台本」を
 1つの時系列にまとめたもので、人が編集したうえで字幕生成
 （:mod:`src.subtitle_gen`）に渡す中間成果物にあたる。
+
+使われなかった音声認識を残すかは入力の種類で決める（``keep_unmatched_stt``）。
+
+- **台本CSV** … 残す。台本に無い台詞はアドリブの可能性がある
+- **手動書き起こし（全文）** … 落とす。全文がある以上、マッチしなかった分は
+  幻聴・聞き間違い・BGMの歌詞なので字幕にしない
 """
 
 from __future__ import annotations
@@ -44,8 +50,11 @@ def export_results_to_csv(
     matched_script_indices: set[int],
     matched_stt_indices: set[int],
     filename: str,
+    keep_unmatched_stt: bool = True,
 ) -> None:
     """マッチング結果を時系列に並べ、未使用データと合わせて CSV に出力する。
+
+    書き起こし（台本）側の行は、どちらの指定でも1つも落とさない。
 
     Args:
         scripts: 台本データ。
@@ -54,13 +63,19 @@ def export_results_to_csv(
         matched_script_indices: 使用済みの台本 id。
         matched_stt_indices: 使用済みの音声認識 id。
         filename: 出力先の CSV パス。
+        keep_unmatched_stt: マッチしなかった音声認識を対応表に残すか。
+            台本CSV が入力ならアドリブの可能性があるので ``True``、
+            全文の手動書き起こしなら ``False``。
     """
     logger.info(f"最終結果をCSVファイル '{filename}' に生成しています...")
 
     timed_rows = [_build_matched_row(match, stt) for match in matched_pairs]
-    timed_rows += [
-        _build_unmatched_stt_row(s) for s in stt if s["id"] not in matched_stt_indices
-    ]
+    if keep_unmatched_stt:
+        timed_rows += [
+            _build_unmatched_stt_row(s)
+            for s in stt
+            if s["id"] not in matched_stt_indices
+        ]
     timed_rows.sort(key=lambda row: row[_SORT_KEY])
 
     unmatched_script_rows = [
@@ -104,7 +119,10 @@ def _build_matched_row(match: dict, stt: list[dict]) -> dict[str, Any]:
 
 
 def _build_unmatched_stt_row(s: dict) -> dict[str, Any]:
-    """どの台詞にも対応しなかった音声認識を対応表の1行にする。"""
+    """どの台詞にも対応しなかった音声認識を対応表の1行にする。
+
+    アドリブの可能性があるので、字幕の本文には音声認識の文をそのまま入れる。
+    """
     stt_speaker = s.get("stt_speaker", "")
     return {
         "type": "Unmatched_STT",

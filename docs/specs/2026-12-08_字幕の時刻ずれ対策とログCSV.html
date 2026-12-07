@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 字幕の時刻ずれ対策とログCSV</title>
+<title>仕様書: 工程の進捗表示とログCSVの出力</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+</head>
+<body>
+<div class="wrap">
+
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>字幕の時刻ずれ対策とログCSV</h1>
+  <p class="meta">2026-12-08 ／ ステータス: <span class="status doing">実機確認待ち（ToDo 11 のみ未完了）</span> ／ 2026-12-08 追記: 3章を「入力の種類で分ける」に変更</p>
+</header>
+
+<div class="banner info">
+  <h3>この仕様書でやる3件</h3>
+  <ol>
+    <li><strong>無音を抱えた字幕を詰める</strong> … 文字起こしの各区間の時刻を、話者分離が見つけた発話区間に合わせる</li>
+    <li><strong>マッチングの方針を変える</strong> … マッチしなかった音声認識文は捨て、書き起こしテキストは全部使う</li>
+    <li><strong>分離ラベル付きのログCSVを出す</strong> … 分離の誤りと照合の誤りを分けて測れるようにする</li>
+  </ol>
+</div>
+
+<h2>1. 時刻ずれの調査結果（2026-12-08・実機の生成物）</h2>
+<p>
+<code>full.wav</code>（15分08秒）に対する生成物と正解字幕を突き合わせました。本文が6文字以上あり、
+正解字幕と文字が0.72以上一致した168件での比較です。
+</p>
+<table>
+  <tr><th>測った対象</th><th>開始時刻の差の中央値</th><th>ばらつき（標準偏差）</th><th>±0.5秒以内</th></tr>
+  <tr><td>最終字幕 vs 正解字幕</td><td>−0.49秒（やや早く出る）</td><td>1.90秒</td><td>44%</td></tr>
+  <tr><td>文字起こし（分離後）vs 正解字幕</td><td>−0.48秒</td><td>1.68秒</td><td>43%</td></tr>
+</table>
+<p>
+<strong>この2つがほぼ同じ値</strong>なので、ずれはマッチングや字幕生成で増えているのではなく、
+<strong>whisper.cpp が返す区間の時刻そのもの</strong>が出どころです。3分ごとに区切っても中央値は
+−0.6〜−0.2秒で、時間が経つほど悪化する（タイムベースやサンプリングレートの不具合）傾向はありません。
+</p>
+<h3>内訳</h3>
+<ul>
+  <li><strong>遅れ</strong>（0.5秒以上あとに出る）: 11件。最大 +12.85秒（195.93秒の「うっ くっ ああ...」が208.78秒に出る）</li>
+  <li><strong>早すぎ</strong>（1.5秒以上先に出る）: 28件。最大 −6.31秒</li>
+  <li><strong>無音・音楽を丸ごと抱えた長い字幕</strong>: 11件。例：60.00〜87.58秒（27.6秒）に「平和だな」4文字だけ</li>
+  <li><strong>長さ0の字幕</strong>: 4件（276.640→276.640 など）。書き起こし側の未マッチ行を挿入したもの</li>
+</ul>
+<p>
+発話開始から0.4秒後の瞬間に画面に正しい字幕が出ているかを数えると 183/197件（93%）。
+残りは「前の字幕が残っている」3件・「次の字幕が先に出ている」11件でした。
+</p>
+
+<h2>2. 無音を抱えた字幕を詰める</h2>
+<p>
+whisper.cpp の区間は、前後の無音やBGMを丸ごと抱え込むことがあります。一方
+話者分離（pyannote）は<strong>人が話している区間だけ</strong>を返すので、端の時刻はこちらのほうが正確です。
+そこで、文字起こしの各区間を話者分離の発話区間に合わせて<strong>内側へ詰めます</strong>。
+</p>
+<pre><code>（例：「平和だな」）
+whisper.cpp   : 60.00 ──────────────────────── 87.58   ← 27.6秒
+話者分離の発話 :                        86.8 ── 88.2
+詰めたあと     :                        86.8 ── 87.58   ← 0.8秒</code></pre>
+<h3>規則</h3>
+<ul>
+  <li>区間に重なる発話区間のうち、<strong>最初のものの開始</strong>まで開始を遅らせる（元より早くはしない）</li>
+  <li>同じく<strong>最後のものの終了</strong>まで終了を早める（元より遅くはしない）</li>
+  <li><strong>縮めるだけで、伸ばさない。</strong> 分離が小さい声を取りこぼしたときに字幕を増やさないため</li>
+  <li>重なる発話区間が無い区間（ナレーションの取りこぼし等）は<strong>元の時刻のまま残す</strong></li>
+  <li>詰めた結果が <code>0.3秒</code> 未満になる場合は詰めない（字幕が一瞬で消えるのを防ぐ）</li>
+</ul>
+<div class="banner warn">
+  <h3>この処理では直らないもの</h3>
+  <p>
+  ±1〜2秒の細かいずれ（whisper.cpp が区間の中で言い始めを少し早く置く分）は残ります。
+  これを詰めるにはトークン単位のタイムスタンプが必要で、今回の範囲外です。
+  </p>
+</div>
+
+<h2>3. マッチングの方針を変える</h2>
+<p>いまの対応表には3種類の行が入り、<strong>どれもそのまま字幕になります</strong>。</p>
+<table>
+  <tr><th>type</th><th>いまの扱い</th><th>これからの扱い</th></tr>
+  <tr><td><code>Matched</code></td><td>書き起こしの文を字幕にする（時刻は音声認識）</td><td>変えない</td></tr>
+  <tr><td><code>Unmatched_STT</code></td><td>入力に関係なく音声認識の文を字幕にする</td><td><strong>入力の種類で分ける</strong>（下表）</td></tr>
+  <tr><td><code>Unmatched_Script</code></td><td>前後の空き時間を等分した時刻で入れる</td><td>変えない（＝書き起こしは全部使う）</td></tr>
+</table>
+<table>
+  <tr><th>入力</th><th><code>Unmatched_STT</code></th><th>理由</th></tr>
+  <tr><td><strong>台本CSV</strong>（<code>.csv</code>）</td><td>残す（既定）</td><td>台本に無い台詞は<strong>アドリブ</strong>の可能性がある</td></tr>
+  <tr><td><strong>手動書き起こし</strong>（<code>.txt</code>）</td><td>落とす</td><td>全文がある以上、マッチしなかった分は幻聴・聞き間違い・BGMの歌詞</td></tr>
+</table>
+<p>
+受け渡しは <code>keep_unmatched_stt</code> という1つの名前で通します。Web では
+<code>.txt</code> をアップロードしたとき（台本CSVへ自動変換したとき）だけ落とす指定になります。
+CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmatched-stt</code> を付けます。
+</p>
+<div class="banner note">
+  <h3>長さ0の字幕（4件）について</h3>
+  <p>
+  <code>Unmatched_STT</code> が時間を占めていたことが原因なので、<strong>落とす指定のときだけ直ります</strong>。
+  台本CSV（残す指定）では長さ0の字幕が残ります。こちらは別途対応が必要です。
+  </p>
+</div>
+
+<h2>4. 分離ラベル付きのログCSVを出す</h2>
+<p>
+いまの文字起こしCSVの <code>speaker</code> 列には<strong>照合が終わったあとの名前</strong>しか入っていません。
+分離の時点のラベル（<code>SPEAKER_00</code> 等）は <a href="../../src/diarization/transcript.py">transcript.py</a> で
+計算済みなのに、ログに1行出すだけで捨てています。評価のとき「分離の誤り」と「照合の誤り」を
+分けて測るために、CSVとして残します。
+</p>
+<p>出力先: <code>logs/diarization_transcript.csv</code>（毎回上書き。ログなので書けなくても本処理は止めない）</p>
+<table>
+  <tr><th>列</th><th>中身</th><th>例</th></tr>
+  <tr><td><code>start</code> / <code>end</code></td><td>区間の時刻（2章で詰めたあとの値）</td><td>00:02:04,620</td></tr>
+  <tr><td><code>cluster_label</code></td><td><strong>話者分離の時点のラベル</strong>。重なる区間が無ければ空</td><td>SPEAKER_02</td></tr>
+  <tr><td><code>speaker</code></td><td>照合後の話者名（文字起こしCSVと同じ値）</td><td>井沢静江</td></tr>
+  <tr><td><code>text</code></td><td>本文</td><td>田村 悪い 少し遅れた</td></tr>
+  <tr><td><code>cosine_distance</code></td><td>照合で採用した距離。未照合なら空</td><td>0.412000</td></tr>
+</table>
+<p>文字起こしCSV本体には列を足しません（列の順序に字幕生成とWeb UIが依存しているため）。</p>
+
+<h2>5. 触るファイル</h2>
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/diarization/segment_timing.py</code>（新規）</td><td>2章。区間のリストと発話区間のリストを受け取り、詰めた区間のリストを返すだけの関数。重いモデルに触らないのでテストしやすい</td></tr>
+  <tr><td><code>src/diarization/processor.py</code></td><td>文字起こしの直後に上の関数を通す。ログCSVの書き出しを足す</td></tr>
+  <tr><td><code>src/diarization/transcript.py</code></td><td>4章。<code>build_rows</code> が「文字起こしCSVの行」と「ログCSVの行」を返すようにする</td></tr>
+  <tr><td><code>src/diarization/transcript_log.py</code>（新規）</td><td>4章。ヘッダ定義と書き出しだけ</td></tr>
+  <tr><td><code>src/subtitle/report.py</code></td><td>3章。<code>keep_unmatched_stt</code> で <code>Unmatched_STT</code> を作るかを切り替える</td></tr>
+  <tr><td><code>src/matching.py</code></td><td>3章。<code>run_matching</code> の引数と CLI フラグ <code>--drop-unmatched-stt</code></td></tr>
+  <tr><td><code>src/web/routes/matching.py</code></td><td>3章。<code>.txt</code> を変換したときだけフラグを渡す</td></tr>
+  <tr><td><code>src/config.py</code></td><td>ファイル名と最小長（0.3秒）の定数を追加</td></tr>
+  <tr><td><code>README.md</code></td><td>ログCSVの一覧と対応表の説明を更新</td></tr>
+</table>
+
+<div class="banner warn">
+  <h3>やらないこと</h3>
+  <ul>
+    <li>トークン単位のタイムスタンプ（±1〜2秒の細かいずれの解消）</li>
+    <li>字幕SRT・RTTM・文字起こしCSVの<strong>列の構成</strong>の変更</li>
+    <li>正解字幕との自動評価スクリプトの作成</li>
+    <li>whisper.cpp のデコード設定の見直し（2026-12-07 に確定したものを動かさない）</li>
+  </ul>
+</div>
+
+<h2>6. ToDo</h2>
+<div class="phase">
+  <h3>フェーズ1: 無音を抱えた字幕を詰める</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>1</td><td>失敗するテストを書く（内側へ詰まる／伸ばさない／重なり無しは元のまま／0.3秒未満は詰めない／境界ちょうど／空リスト）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2</td><td><code>segment_timing.py</code> を実装してテストを通す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3</td><td><code>processor.py</code> に組み込む</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+<div class="phase">
+  <h3>フェーズ2: マッチングの方針変更</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>4</td><td>失敗するテストを書く（既定では残る／落とす指定では入らない／どちらでも書き起こしは全部残る／落とす指定で長さ0が消える）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5</td><td><code>report.py</code> を直してテストを通す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5b</td><td>入力の種類を CLI・Web から渡す（フラグの受け渡しのテストも書く）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+<div class="phase">
+  <h3>フェーズ3: 分離ラベル付きログCSV</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>6</td><td>失敗するテストを書く（クラスタIDが入る／未照合は空／幻聴行は入らない）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7</td><td><code>transcript.py</code> / <code>transcript_log.py</code> / 定数を実装</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>8</td><td><code>processor.py</code> から書き出す</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+<div class="phase">
+  <h3>フェーズ4: 仕上げ</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>9</td><td>既存テスト全件（458件）と ruff を通す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>10</td><td>README を更新</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>11</td><td>Spark 実機で <code>full.wav</code> を流し、正解字幕と突き合わせて改善幅を測る</td><td><span class="status todo">未着手</span></td></tr>
+  </table>
+</div>
+
+<h2>7. 実装の結果（2026-12-08）</h2>
+<table>
+  <tr><th>項目</th><th>結果</th></tr>
+  <tr><td>新しいテスト</td><td>36件追加（<code>test_segment_timing.py</code> 18件・<code>test_diarization_transcript_log.py</code> 8件・<code>test_matching_cli.py</code> 5件・対応表の切り替え4件・プロセッサ統合1件）</td></tr>
+  <tr><td>テスト全体</td><td>616件 すべて成功</td></tr>
+  <tr><td>ruff</td><td><code>check</code> / <code>format</code> ともに通過</td></tr>
+  <tr><td>既存テストの期待値変更</td><td>なし。既定の振る舞い（アドリブを残す）は変えていないため、<code>test_subtitle_export.py</code> の既存の期待値はそのまま通る</td></tr>
+  <tr><td>既存テストの直し</td><td><code>test_web_matching.py</code> のプロセス差し替えが「最後の引数＝出力パス」を前提にしていたため、フラグを除いてパスを取るよう直した</td></tr>
+</table>
+<div class="banner note">
+  <h3>テスト実行時の注意</h3>
+  <p>
+  <code>.env</code> に <code>APP_API_KEY</code> が入っていると Web のテストが401で落ちます（この変更とは無関係の既存事象）。
+  <code>APP_API_KEY= uv run pytest</code> のように空にして実行してください。
+  </p>
+</div>
+
+<footer class="page">
+  <p>この仕様書は作業中。ToDoが全部終わったら <code>docs/specs/archive/</code> へ移す。</p>
+</footer>
+
+</div>
+</body>
+</html>

@@ -7,16 +7,18 @@
 from __future__ import annotations
 
 import pytest
-from pyannote.core import Segment
+from pyannote.core import Segment, Timeline
 
 from src.common.csv_io import read_rows
 from src.common.stage_tracker import StageTracker
 from src.config import (
+    DIARIZATION_TRANSCRIPT_LOG_NAME,
     LOGS_DIR_ENV,
     SPEAKER_DISTANCES_LOG_NAME,
     SPEAKER_MATCHING_LOG_NAME,
 )
 from src.diarization import transcript
+from src.diarization import processor as processor_mod
 from src.diarization.processor import STAGE_NAMES, AudioProcessor
 from src.diarization.transcript import CSV_HEADER
 
@@ -52,7 +54,7 @@ def プロセッサ(tmp_path, monkeypatch):
 class Test発話が検出されなかった場合:
     def test_ヘッダのみのCSVが生成される(self, プロセッサ, monkeypatch):
         processor, 出力パス = プロセッサ
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
 
         結果 = processor.process_and_save_to_csv()
 
@@ -67,7 +69,7 @@ class Test発話が検出された場合:
         monkeypatch.setattr(
             AudioProcessor,
             "_transcribe",
-            lambda self: [{"start": 0.0, "end": 1.5, "text": "こんにちは"}],
+            lambda self, d: [{"start": 0.0, "end": 1.5, "text": "こんにちは"}],
         )
 
         結果 = processor.process_and_save_to_csv()
@@ -83,7 +85,7 @@ class Test発話が検出された場合:
         monkeypatch.setattr(
             AudioProcessor,
             "_transcribe",
-            lambda self: [{"start": 0.0, "end": 1.0, "text": "   "}],
+            lambda self, d: [{"start": 0.0, "end": 1.0, "text": "   "}],
         )
 
         processor.process_and_save_to_csv()
@@ -97,7 +99,7 @@ class Testハルシネーションを含む場合:
         monkeypatch.setattr(
             AudioProcessor,
             "_transcribe",
-            lambda self: [
+            lambda self, d: [
                 {"start": 0.0, "end": 1.0, "text": "こんにちは"},
                 {"start": 1.0, "end": 2.0, "text": "ご視聴ありがとうございました"},
                 {"start": 2.0, "end": 3.0, "text": "はいはいはい"},
@@ -155,7 +157,7 @@ class Test話者分離結果のRTTM出力:
         monkeypatch.setattr(
             AudioProcessor, "_run_diarization", lambda self, n: _重なりのある話者分離()
         )
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
         processor.assignments.speaker_mapping = {
             "SPEAKER_00": "三上",
             "SPEAKER_01": "大賢者",
@@ -173,7 +175,7 @@ class Test話者分離結果のRTTM出力:
 
     def test_RTTM書き出しに失敗しても処理は完走する(self, プロセッサ, monkeypatch):
         processor, 出力パス = プロセッサ
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
 
         def _失敗する(*args, **kwargs):
             raise OSError("書き込みできません")
@@ -190,7 +192,7 @@ class Test工程の記録:
     def test_工程が順番に記録される(self, プロセッサ, monkeypatch, tmp_path):
         processor, _ = プロセッサ
         monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path / "logs"))
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
         tracker = StageTracker()
         processor.stage_tracker = tracker
 
@@ -201,7 +203,7 @@ class Test工程の記録:
     def test_すべての工程が完了になる(self, プロセッサ, monkeypatch, tmp_path):
         processor, _ = プロセッサ
         monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path / "logs"))
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
         tracker = StageTracker()
         processor.stage_tracker = tracker
 
@@ -212,7 +214,7 @@ class Test工程の記録:
     def test_文字起こしで失敗した工程はerrorになる(
         self, プロセッサ, monkeypatch, tmp_path
     ):
-        def 失敗する(self):
+        def 失敗する(self, diarization):
             raise RuntimeError("失敗")
 
         processor, _ = プロセッサ
@@ -232,9 +234,72 @@ class Test照合ログの書き出し:
         置き場 = tmp_path / "logs"
         processor, _ = プロセッサ
         monkeypatch.setenv(LOGS_DIR_ENV, str(置き場))
-        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self, d: [])
 
         processor.process_and_save_to_csv()
 
         assert (置き場 / SPEAKER_MATCHING_LOG_NAME).is_file()
         assert (置き場 / SPEAKER_DISTANCES_LOG_NAME).is_file()
+
+
+class _発話区間を持つ話者分離:
+    """8.0〜9.5 秒だけ発話がある話者分離結果の代わり。"""
+
+    def labels(self):
+        return ["SPEAKER_00"]
+
+    def itertracks(self, yield_label=False):
+        return iter([(Segment(8.0, 9.5), "_", "SPEAKER_00")])
+
+    def get_timeline(self):
+        return Timeline([Segment(8.0, 9.5)])
+
+
+class Test文字起こし区間の詰め:
+    def test_無音を抱えた区間が発話区間まで詰められてCSVに出る(
+        self, プロセッサ, monkeypatch
+    ):
+        processor, 出力パス = プロセッサ
+        monkeypatch.setattr(
+            AudioProcessor,
+            "_run_diarization",
+            lambda self, n: _発話区間を持つ話者分離(),
+        )
+        monkeypatch.setattr(
+            processor_mod,
+            "transcribe_full",
+            lambda *args, **kwargs: {
+                "segments": [{"start": 0.0, "end": 9.5, "text": "平和だな"}]
+            },
+        )
+
+        processor.process_and_save_to_csv()
+
+        行 = read_rows(出力パス)
+        assert 行[1][0] == "00:00:08:000", "開始が発話の頭まで詰められていない"
+        assert 行[1][1] == "00:00:09:500"
+
+
+class Test分離ラベル付き文字起こしのログ:
+    def test_出力の工程でログCSVが書かれる(self, プロセッサ, monkeypatch, tmp_path):
+        置き場 = tmp_path / "logs"
+        processor, _ = プロセッサ
+        monkeypatch.setenv(LOGS_DIR_ENV, str(置き場))
+        monkeypatch.setattr(
+            AudioProcessor,
+            "_transcribe",
+            lambda self, d: [{"start": 0.0, "end": 1.0, "text": "こんにちは"}],
+        )
+
+        processor.process_and_save_to_csv()
+
+        行 = read_rows(置き場 / DIARIZATION_TRANSCRIPT_LOG_NAME)
+        assert 行[0] == [
+            "start",
+            "end",
+            "cluster_label",
+            "speaker",
+            "text",
+            "cosine_distance",
+        ]
+        assert 行[1][4] == "こんにちは"

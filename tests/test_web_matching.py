@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import src.web.jobs as jobs
+from src.matching import DROP_UNMATCHED_STT_FLAG
 
 SCRIPT_TXT = "# 場面\n太郎:やあ\n".encode("utf-8")
 
@@ -34,7 +35,9 @@ class Testマッチング:
 
         async def fake_exec(*args, **kwargs):
             呼び出し引数.append(args)
-            return _FakeProcess(args[-1])
+            # 末尾にはフラグが付くことがあるので、パスだけを取り出す
+            パス = [a for a in args if not str(a).startswith("--")]
+            return _FakeProcess(パス[-1])
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
         return 呼び出し引数
@@ -101,6 +104,37 @@ class Testマッチング:
         )
 
         assert (work_dir / "upload_script_台本.csv").read_bytes() == 中身
+
+    def test_テキスト台本では落とすフラグが渡される(
+        self, client, 済みジョブ, マッチングプロセスをモックにする
+    ):
+        呼び出し引数 = マッチングプロセスをモックにする
+
+        client.post(
+            "/process/matching",
+            files={"script_file": ("台本.txt", SCRIPT_TXT, "text/plain")},
+            data={"job_id": 済みジョブ},
+        )
+
+        assert DROP_UNMATCHED_STT_FLAG in 呼び出し引数[0], (
+            "全文の書き起こしなのでマッチしなかった音声認識は落とすはず"
+        )
+
+    def test_CSV台本では落とすフラグが渡されない(
+        self, client, 済みジョブ, マッチングプロセスをモックにする
+    ):
+        呼び出し引数 = マッチングプロセスをモックにする
+        中身 = "id,scene_id,type,speaker,contents\n1,,dialogue,,やあ\n".encode("utf-8")
+
+        client.post(
+            "/process/matching",
+            files={"script_file": ("台本.csv", 中身, "text/csv")},
+            data={"job_id": 済みジョブ},
+        )
+
+        assert DROP_UNMATCHED_STT_FLAG not in 呼び出し引数[0], (
+            "台本CSVはアドリブがあり得るので残すはず"
+        )
 
     def test_プロセスが異常終了するとエラー表示になる(
         self, client, 済みジョブ, monkeypatch, 作業ディレクトリ

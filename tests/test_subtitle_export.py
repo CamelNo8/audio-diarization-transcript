@@ -516,3 +516,141 @@ class Test窓口の字幕生成:
 
         assert 件数 == 0
         assert not 出力先.exists()
+
+
+class Testアドリブを残すかの切り替え:
+    """台本CSVはアドリブがあり得るので、未使用の音声認識を残す（既定）。
+
+    手動書き起こし（全文がある）では、マッチしなかった音声認識は幻聴・
+    聞き間違い・BGMの歌詞なので落とす。
+    """
+
+    def test_既定では未使用の音声認識が残る(self, 対応表):
+        未使用音声認識 = [r for r in 対応表 if r["type"] == "Unmatched_STT"]
+
+        assert len(未使用音声認識) == 1
+        assert 未使用音声認識[0]["subtitle_text"] == "ええ"
+        assert 未使用音声認識[0]["speaker"] == "SPEAKER_01"
+
+    def test_落とす指定なら未使用の音声認識が入らない(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            マッチ結果,
+            {0, 2},
+            {0, 1},
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
+
+        行 = _対応表を読む(出力先)
+        assert all(r["type"] != "Unmatched_STT" for r in 行)
+        assert all("ええ" not in r["subtitle_text"] for r in 行)
+
+    def test_どちらの指定でも書き起こしの行は全部残る(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        台詞 = sorted(s["dialogue"] for s in 台本)
+
+        for 残すか in (True, False):
+            出力先 = tmp_path / f"対応表_{残すか}.csv"
+            export_results_to_csv(
+                台本,
+                音声認識,
+                マッチ結果,
+                {0, 2},
+                {0, 1},
+                filename=str(出力先),
+                keep_unmatched_stt=残すか,
+            )
+
+            台本の行 = [r for r in _対応表を読む(出力先) if r["script_dialogue"]]
+            assert sorted(r["script_dialogue"] for r in 台本の行) == 台詞
+
+
+class Test未使用台本の時刻が空きを得る:
+    """音声認識を落とす指定のときは、その時間が未使用台本の空きになる。"""
+
+    def _素材(self):
+        台本 = [
+            {"id": 0, "speaker": "太郎", "dialogue": "おはよう"},
+            {"id": 1, "speaker": "花子", "dialogue": "声にならない台詞"},
+            {"id": 2, "speaker": "太郎", "dialogue": "いい天気だね"},
+        ]
+        音声認識 = [
+            {
+                "id": 0,
+                "start": "00:00:01,000",
+                "end": "00:00:02,000",
+                "text": "おはよう",
+                "stt_speaker": "SPEAKER_00",
+            },
+            {
+                "id": 1,
+                "start": "00:00:02,000",
+                "end": "00:00:03,000",
+                "text": "ううん",
+                "stt_speaker": "SPEAKER_01",
+            },
+            {
+                "id": 2,
+                "start": "00:00:08,000",
+                "end": "00:00:09,000",
+                "text": "いい天気だね",
+                "stt_speaker": "SPEAKER_00",
+            },
+        ]
+        マッチ = [
+            {
+                "script_ng": {
+                    "id": 0,
+                    "text": "おはよう",
+                    "original_ids": [0],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {"id": 0, "text": "おはよう", "original_ids": [0], "n": 1},
+                "similarity": 0.95,
+            },
+            {
+                "script_ng": {
+                    "id": 2,
+                    "text": "いい天気だね",
+                    "original_ids": [2],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {
+                    "id": 2,
+                    "text": "いい天気だね",
+                    "original_ids": [2],
+                    "n": 1,
+                },
+                "similarity": 0.90,
+            },
+        ]
+        return 台本, 音声認識, マッチ
+
+    def test_落とす指定なら未使用台本が長さ0にならない(self, tmp_path):
+        台本, 音声認識, マッチ = self._素材()
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            マッチ,
+            {0, 2},
+            {0, 2},
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
+
+        未使用台本 = [
+            r for r in _対応表を読む(出力先) if r["type"] == "Unmatched_Script"
+        ]
+        assert 未使用台本[0]["start_time"] == "00:00:02,000"
+        assert 未使用台本[0]["end_time"] == "00:00:08,000"

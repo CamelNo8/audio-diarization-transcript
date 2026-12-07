@@ -15,7 +15,7 @@ from src.common.filenames import safe_output_name
 from src.common.logging import get_logger
 from src.config import DEFAULT_MATCHING_CSV_NAME, PROJECT_ROOT
 from src.web import jobs, storage
-from src.matching import script_csv_from_text
+from src.matching import DROP_UNMATCHED_STT_FLAG, script_csv_from_text
 from src.web.errors import WebInputError
 from src.web.templating import render_error, templates
 
@@ -48,12 +48,17 @@ async def process_matching(
             raise WebInputError("Step 1 (文字起こし) を先に実行してください。")
 
         srt_path = _resolve_step1_srt(job_id)
-        script_path = await _save_script_upload(script_file)
+        script_path, is_full_transcript = await _save_script_upload(script_file)
         output_path = storage.temp_path(
             safe_output_name(output_csv_name, DEFAULT_MATCHING_CSV_NAME)
         )
 
-        returncode, match_log = await _run_matcher(script_path, srt_path, output_path)
+        returncode, match_log = await _run_matcher(
+            script_path,
+            srt_path,
+            output_path,
+            keep_unmatched_stt=not is_full_transcript,
+        )
         if returncode != 0:
             return render_error(
                 request,
@@ -101,22 +106,38 @@ def _resolve_step1_srt(job_id: str) -> Path:
     return srt_path
 
 
-async def _save_script_upload(script_file: UploadFile) -> Path:
-    """台本を作業ディレクトリへ保存する。``.txt`` は台本 CSV に変換する。"""
+async def _save_script_upload(script_file: UploadFile) -> Tuple[Path, bool]:
+    """台本を作業ディレクトリへ保存する。``.txt`` は台本 CSV に変換する。
+
+    Returns:
+        ``(保存した台本CSVのパス, 全文の手動書き起こしか)``。
+        ``.txt`` は全文の書き起こしとして扱う（アドリブの残し方が変わる）。
+    """
     script_name = Path(script_file.filename or "").name
     if Path(script_name).suffix.lower() != ".txt":
-        return storage.save_upload(script_file, f"upload_script_{script_name}")
+        return storage.save_upload(script_file, f"upload_script_{script_name}"), False
 
     csv_bytes = script_csv_from_text(await script_file.read())
     script_path = storage.temp_path(f"upload_script_{Path(script_name).stem}.csv")
     script_path.write_bytes(csv_bytes)
-    return script_path
+    return script_path, True
 
 
 async def _run_matcher(
-    script_path: Path, srt_path: Path, output_path: Path
+    script_path: Path,
+    srt_path: Path,
+    output_path: Path,
+    keep_unmatched_stt: bool = True,
 ) -> Tuple[int, str]:
-    """マッチングを別プロセスで実行し、``(終了コード, ログ)`` を返す。"""
+    """マッチングを別プロセスで実行し、``(終了コード, ログ)`` を返す。
+
+    Args:
+        script_path: 台本 CSV のパス。
+        srt_path: Step 1 の文字起こし SRT のパス。
+        output_path: 出力する対応表 CSV のパス。
+        keep_unmatched_stt: マッチしなかった音声認識を対応表に残すか。
+    """
+    flags = [] if keep_unmatched_stt else [DROP_UNMATCHED_STT_FLAG]
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-u",
@@ -125,6 +146,7 @@ async def _run_matcher(
         str(script_path),
         str(srt_path),
         str(output_path),
+        *flags,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         cwd=str(PROJECT_ROOT),

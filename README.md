@@ -262,6 +262,9 @@ uv run python main.py 対象の会議録音.mp4
 2. 対象音声を pyannote で話者分離し、各クラスター（声のまとまり）で最も長い発話区間を抽出。
 3. その区間から音声特徴を抽出し、登録済みの音声特徴とのコサイン距離を計算、最近傍の登録話者を候補とする。
 4. 候補との距離が `--threshold`（既定 0.5）以下ならその名前を割り当て、超えれば `Unknown_X` 扱い。
+5. 文字起こしの各区間を、2. で見つけた**発話区間の内側へ詰める**。whisper.cpp は区間の端に
+   前後の無音や BGM を抱え込むことがあるため（`src/diarization/segment_timing.py`）。
+   縮めるだけで伸ばさないので、分離が小さい声を取りこぼしても字幕は広がりません。
 
 ### 出力例（`result.csv`）
 
@@ -308,11 +311,21 @@ UI は**手順ごとに1画面**です。画面の上にあるステップ表示
 | URL | 画面 | 内容 |
 |---|---|---|
 | `/` | **Step 1: 文字起こし & 話者分離** | 音声/動画 ＋ 音声特徴の登録ファイル群（任意）から文字起こし SRT を生成（本文は `[speaker] text` 形式）。内部で `main.py` と同じ窓口1（`src/transcription.py`）を呼び出し、サイドカー CSV と RTTM も `temp/` に保存。詳細設定でしきい値・話者数・モデル名・HF_TOKEN・denoise を指定可能。 |
-| `/matching?job_id=...` | **Step 2: マッチング（対応表作成）** | 台本（`.csv`）または手動書き起こしテキスト（`.txt`）＋ Step 1 の SRT から、SentenceTransformer + FAISS + WLIS で対応表 CSV を生成（窓口3 `src/matching.py`）。`.txt` は `話者:本文` / `（ト書き）` / `# 場面` を解釈して台本 CSV に自動変換。 |
+| `/matching?job_id=...` | **Step 2: マッチング（対応表作成）** | 台本（`.csv`）または手動書き起こしテキスト（`.txt`）＋ Step 1 の SRT から、SentenceTransformer + FAISS + WLIS で対応表 CSV を生成（窓口3 `src/matching.py`）。`.txt` は `話者:本文` / `（ト書き）` / `# 場面` を解釈して台本 CSV に自動変換。マッチしなかった音声認識文の扱いは入力で変わります（下記）。台本側の行は1つも落としません。 |
 | `/generation?csv=...` | **Step 3: 字幕生成** | 編集済み対応表 CSV から字幕 SRT を生成（`src/subtitle_gen.py`）。 |
 | `/databases` | 音声特徴データベース管理 | DB の作成・話者の追加・リネーム・トリミング・削除。 |
 | `/unknowns/{job_id}` | 未登録話者のラベル付け | Step 1 で Unknown になったクラスタに名前を付ける。 |
 | `/login` | ログイン | `APP_API_KEY` が設定されているときだけ使う。キーを入力して Cookie に記憶させる。 |
+
+**マッチしなかった音声認識文の扱い**: 入力の種類で変わります。
+
+| 入力 | 扱い | 理由 |
+| --- | --- | --- |
+| **台本 CSV**（`.csv`） | 対応表に `Unmatched_STT` として**残す** | 台本に無い台詞はアドリブの可能性がある |
+| **手動書き起こし**（`.txt`） | **落とす** | 全文がある以上、マッチしなかった分は幻聴・聞き間違い・BGM の歌詞 |
+
+どちらの場合も台本側の行は全部使います。CLI では既定が「残す」で、落としたいときだけ
+`--drop-unmatched-stt` を付けてください。
 
 **手順のつなぎ方**: Step 1 の完了パネルにある「Step 2 へ進む」を押すと、ジョブ ID（`?job_id=`）を付けて
 Step 2 へ移ります。Step 2 はそのジョブの SRT を自動で使うので、SRT を選び直す必要はありません。
@@ -425,6 +438,14 @@ uv run python -m src.matching 台本.csv 音声認識.srt 対応表.csv
 uv run python -m src.subtitle_gen 対応表.csv 字幕.srt
 ```
 
+入力が全文の手動書き起こしのときは `--drop-unmatched-stt` を付けます
+（マッチしなかった音声認識文を対応表に入れない）。台本 CSV では付けないでください
+（アドリブが消えます）。
+
+```bash
+uv run python -m src.matching 書き起こし.csv 音声認識.srt 対応表.csv --drop-unmatched-stt
+```
+
 台本 CSV の形式:
 
 ```csv
@@ -449,7 +470,7 @@ dialogue,話者B,お疲れ様です
 
 ## 精度調整用のログ（`logs/`）
 
-実行するたびに、リポジトリ直下の `logs/` へ4つの CSV を書きます（**毎回上書き**。
+実行するたびに、リポジトリ直下の `logs/` へ5つの CSV を書きます（**毎回上書き**。
 画面には出さないので、精度を見直したいときにここを見てください）。同時に2件走らせると
 混ざるので、1件ずつ流してください。
 
@@ -457,6 +478,7 @@ dialogue,話者B,お疲れ様です
 | --- | --- | --- |
 | `speaker_matching.csv` | Step 1（話者照合の直後） | 1行 = 1クラスタ。割り当てた話者・そのコサイン距離・2番目に近かった話者とその距離・差（`margin`）・`Unknown` になったか |
 | `speaker_distances.csv` | Step 1（同上） | 1行 = 1クラスタ、列 = 登録話者すべての距離。しきい値を決め直すとき用 |
+| `diarization_transcript.csv` | Step 1（文字起こしCSVの書き出し直後） | 1行 = 1区間。`cluster_label`（話者分離の時点のラベル）と `speaker`（照合後の名前）を並べたもの。分離の誤りと照合の誤りを分けて数えるとき用 |
 | `stage_durations.csv` | Step 1（ジョブ終了時） | 工程ごとの所要時間と状態（`done` / `error`） |
 | `subtitle_matching.csv` | Step 3（対応表の書き出し直後） | 採用された対応ペアだけ。類似度・台本側の本文・音声認識側の本文と時刻 |
 
@@ -514,7 +536,9 @@ audio-diarization-transcript/
 │   │   ├── speaker_identifier.py   # 埋め込み抽出とコサイン距離による照合
 │   │   ├── embedding_cache.py  #   話者エンベディングの永続キャッシュ
 │   │   ├── registry.py         #   音声特徴の登録ファイルの収集・照合器のキャッシュ
-│   │   ├── transcript.py       #   文字起こし結果 → CSV
+│   │   ├── transcript.py       #   文字起こし結果 → CSV（＋ログCSVの行）
+│   │   ├── transcript_log.py   #   分離ラベル付き文字起こしのログCSV
+│   │   ├── segment_timing.py   #   文字起こし区間を発話区間の内側へ詰める
 │   │   └── torch_compat.py     #   torch のバージョン差異の吸収
 │   ├── whisper_backends/       # 窓口1 の中身（whisper.cpp による文字起こし）
 │   │   ├── backend.py          #   公開API（モデル読み込みと実行）

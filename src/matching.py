@@ -38,12 +38,18 @@ from src.subtitle.report import display_summary, export_results_to_csv
 
 logger = get_logger(__name__)
 
-#: CLI の引数の数（台本CSV・音声認識SRT・出力CSV）。
+#: CLI の位置引数の数（台本CSV・音声認識SRT・出力CSV）。
 _EXPECTED_ARG_COUNT = 3
+
+#: マッチしなかった音声認識を落とすときに指定するフラグ。
+DROP_UNMATCHED_STT_FLAG = "--drop-unmatched-stt"
 
 _USAGE = (
     "使い方: python -m src.matching 台本CSVファイルパス "
-    "音声認識SRTファイルパス 出力CSVファイル名（対応表）"
+    "音声認識SRTファイルパス 出力CSVファイル名（対応表） "
+    f"[{DROP_UNMATCHED_STT_FLAG}]\n"
+    f"  {DROP_UNMATCHED_STT_FLAG}: 入力が全文の手動書き起こしのとき指定する。"
+    "マッチしなかった音声認識文を対応表に入れない"
 )
 
 #: ``話者:本文`` 形式の行。話者名は行頭の記号を除いた 31 文字未満に限る。
@@ -54,7 +60,10 @@ _SCENE_PAREN_RE = re.compile(r"^\s*[（(](.+)[)）]\s*$")
 
 
 def run_matching(
-    script_csv_path: str, transcript_srt_path: str, mapping_csv_path: str
+    script_csv_path: str,
+    transcript_srt_path: str,
+    mapping_csv_path: str,
+    keep_unmatched_stt: bool = True,
 ) -> None:
     """台本と文字起こしを対応付け、対応表 CSV を書き出す。
 
@@ -65,6 +74,9 @@ def run_matching(
         script_csv_path: 台本 CSV のパス。
         transcript_srt_path: 文字起こし SRT のパス。
         mapping_csv_path: 出力する対応表 CSV のパス。
+        keep_unmatched_stt: マッチしなかった音声認識を対応表に残すか。
+            台本CSV が入力ならアドリブの可能性があるので ``True``、
+            全文の手動書き起こしなら ``False``。
     """
     t_start = time.time()
     logger.info(
@@ -90,6 +102,7 @@ def run_matching(
         matched_script_ids,
         matched_stt_ids,
         filename=mapping_csv_path,
+        keep_unmatched_stt=keep_unmatched_stt,
     )
     matching_log.write_log(matched_pairs)
     display_summary(scripts, stt, matched_pairs, matched_script_ids, matched_stt_ids)
@@ -219,11 +232,13 @@ def main(argv: list[str] | None = None) -> int:
     """
     configure_logging()
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != _EXPECTED_ARG_COUNT:
+    keep_unmatched_stt = DROP_UNMATCHED_STT_FLAG not in args
+    paths = [a for a in args if a != DROP_UNMATCHED_STT_FLAG]
+    if len(paths) != _EXPECTED_ARG_COUNT:
         logger.error("エラー: 引数の数が正しくありません。")
         logger.error(_USAGE)
         return 1
-    run_matching(args[0], args[1], args[2])
+    run_matching(paths[0], paths[1], paths[2], keep_unmatched_stt=keep_unmatched_stt)
     return 0
 
 
