@@ -65,19 +65,26 @@ uv pip install -r pyproject.toml
 PyPI の `pywhispercpp` は CPU 専用ビルドです。NVIDIA GPU を使う場合は
 `GGML_CUDA=1` を付けてソースからビルドし直します（CUDA Toolkit が必要）。
 
+**Linux（Spark / x86_64 どちらも）**
+
+```bash
+GGML_CUDA=1 CMAKE_ARGS='-DCMAKE_INSTALL_RPATH=$ORIGIN -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON' uv pip install --no-cache --force-reinstall --no-deps "git+https://github.com/absadiki/pywhispercpp"
+```
+
+- **`CMAKE_ARGS` の rpath 指定は必須**です。付けないとビルド後の `_pywhispercpp*.so` が
+  一時ビルドディレクトリを探し、`ImportError: libwhisper.so.1: cannot open shared object file`
+  で落ちます（2026-12-07 に Spark で実際に踏みました）。
+- `--no-deps` を付けるのは、固定済みの依存（Spark の torch cu129 など）を
+  入れ替えられないようにするためです。
+- Spark (GB10 / sm_121) では `-DCMAKE_CUDA_ARCHITECTURES=121` も足します
+  （[`requirements-spark.txt`](requirements-spark.txt) の手順にまとめてあります）。
+
 **Windows**
 
 ```bat
 :: 前提: Visual Studio 2022 Build Tools（C++ デスクトップ開発）と CUDA Toolkit
 set GGML_CUDA=1
-uv pip install --no-cache --force-reinstall "git+https://github.com/absadiki/pywhispercpp"
-```
-
-**Linux (x86_64)**
-
-```bash
-GGML_CUDA=1 uv pip install --no-cache --force-reinstall \
-  "git+https://github.com/absadiki/pywhispercpp"
+uv pip install --no-cache --force-reinstall --no-deps "git+https://github.com/absadiki/pywhispercpp"
 ```
 
 GPU が効いているかは、モデル読み込み時に whisper.cpp が出すログで分かります

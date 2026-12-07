@@ -63,7 +63,7 @@
 <header class="page">
   <h1>文字起こしを whisper.cpp 一本に統一する</h1>
   <p class="meta">
-    作成日: 2026-12-07 ／ 状態: <span class="status doing">Mac で確認済み・Spark 実機確認待ち</span>（2026-12-07 / 536テスト通過 / 実素材で mlx-whisper と一致） ／
+    作成日: 2026-12-07 ／ 状態: <span class="status done">完了</span>（2026-12-07 / 536テスト通過 / Mac・Spark 実機で確認。Spark は 15分素材を 38.9 秒） ／
     対象: <code>src/whisper_backends/</code> 一式・<code>src/diarization/processor.py</code>・
     <code>src/cli/runner.py</code>・<code>src/web/routes/transcription.py</code>・
     <code>templates/step1.html</code>・<code>src/spark/server.py</code>・
@@ -123,12 +123,20 @@ whisper.cpp v1.8.5 のソースを読んで確認した。<strong>ご指摘の�
     <td class="verdict-ok">対策済</td>
   </tr>
   <tr>
-    <td>幻聴対策</td>
-    <td>既定値が <code>no_context = true</code>（= <code>condition_on_prev_tokens=False</code> 相当）、
-        <code>temperature_inc 0.2</code> の温度フォールバック、<code>entropy_thold 2.4</code>、
-        <code>logprob_thold -1.0</code>、<code>no_speech_thold 0.6</code>。
-        transformers に手で足そうとしていた設定が、ほぼ既定で入っている。</td>
+    <td>幻聴対策（温度フォールバック等）</td>
+    <td>既定で <code>temperature_inc 0.2</code> の温度フォールバック、<code>entropy_thold 2.4</code>、
+        <code>logprob_thold -1.0</code>、<code>no_speech_thold 0.6</code> が入っている。</td>
     <td class="verdict-ok">既定で有効</td>
+  </tr>
+  <tr>
+    <td>窓をまたぐ文脈の引き継ぎ</td>
+    <td><span class="verdict-ng">当初「<code>no_context = true</code> が
+        <code>condition_on_prev_tokens=False</code> 相当」と書いたのは誤りだった。</span>
+        <code>no_context</code> は処理開始時に履歴を消すだけで（<code>whisper.cpp:7095</code>）、
+        各窓の出力は毎回 <code>prompt_past1</code> に積み直され次の窓のプロンプトに使われる
+        （<code>:7792</code> / <code>:7285</code>）。引き継ぎを止めるには
+        <strong><code>n_max_text_ctx = 0</code></strong>（whisper-cli の <code>--max-context 0</code>）が必要。</td>
+    <td class="verdict-ng">自分で設定する</td>
   </tr>
   <tr>
     <td>長さゼロのセグメント</td>
@@ -330,6 +338,35 @@ GPU が効いているかは、whisper.cpp の初期化ログに <code>Metal</co
 確認用に、ログを一度だけ標準出力へ流す方法も README に書く。
 </p>
 
+<h3 id="ctx">3-4. 15分素材で見つかった幻聴ループと、その対策（2026-12-07 実測）</h3>
+
+<p>
+転スラ第1話の冒頭15分（BGM が多い）で、当初の設定は<strong>一度幻聴ループに入ると最後まで戻らなかった</strong>。
+問題区間（560〜720秒）だけを単独で流すと正常に文字起こしできたので、原因はパラメータではなく
+<strong>前の窓の幻聴をプロンプトとして引き継いでいたこと</strong>だと切り分けた。
+</p>
+
+<table>
+  <tr><th>設定（Mac / large-v3）</th><th>生セグメント</th><th>幻聴除去後</th><th>本文の文字数</th><th>処理時間</th></tr>
+  <tr><td>当初（<code>no_context</code> だけ）</td><td>711</td><td class="verdict-ng">90</td><td>715</td><td>308 秒</td></tr>
+  <tr><td><strong><code>n_max_text_ctx = 0</code> を追加（採用）</strong></td><td>249</td>
+      <td class="verdict-ok">242</td><td>2703</td><td>127 秒</td></tr>
+  <tr><td>旧 mlx-whisper（参考）</td><td>420</td><td>366</td><td>2663</td><td>328 秒</td></tr>
+  <tr><td><strong>Spark (GB10 / CUDA) で同じ設定</strong></td><td>249</td>
+      <td class="verdict-ok">242</td><td>2702</td><td><strong>38.9 秒</strong></td></tr>
+</table>
+
+<p>
+Spark と Mac は本文 2702 / 2703 文字でほぼ一致した（Metal と CUDA の数値差による揺れのみ）。
+</p>
+
+<p>
+<code>suppress_nst</code>・<code>entropy_thold</code> の引き上げ・<code>no_context=False</code> も試したが、
+いずれも問題区間単独の結果を変えなかった（原因が別だったため）。幻聴除去
+（<code>hallucination.py</code>）を通したあとの本文量は、<code>n_max_text_ctx = 0</code> で
+旧 mlx-whisper と同等になった。
+</p>
+
 <h2>5. やらないこと</h2>
 
 <ul>
@@ -434,10 +471,10 @@ GPU が効いているかは、whisper.cpp の初期化ログに <code>Metal</co
   <h3>Phase 7: 検証（Spark 実機）</h3>
   <table>
     <tr><th>No</th><th>内容</th><th>状態</th></tr>
-    <tr><td>7-1</td><td>Spark で <code>GGML_CUDA=1</code> ビルドが通るか確認（<span class="status hold">本人作業</span> プロキシ投入が必要）</td><td><span class="status todo">未着手</span></td></tr>
-    <tr><td>7-2</td><td>ggml モデルを配置し、CUDA が効いていることをログで確認</td><td><span class="status todo">未着手</span></td></tr>
-    <tr><td>7-3</td><td><strong>30秒ずれが出ていた素材</strong>を通し、ずれが消えたことを確認</td><td><span class="status todo">未着手</span></td></tr>
-    <tr><td>7-4</td><td>全ToDo完了後、この仕様書を <code>docs/specs/archive/</code> へ移す</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>7-1</td><td>Spark で <code>GGML_CUDA=1</code> ビルドが通ることを確認（<code>libggml-cuda.so</code> / rpath は <code>$ORIGIN</code> 指定が必須）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7-2</td><td>ggml モデルを配置し、CUDA が使われていることをログで確認（<code>NVIDIA GB10, compute capability 12.1</code>）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7-3</td><td>15分素材を通し、最終セグメントが 900.00 秒で終わること（30秒ずれなし）と、Mac と本文が一致することを確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7-4</td><td>全ToDo完了後、この仕様書を <code>docs/specs/archive/</code> へ移す</td><td><span class="status done">完了</span></td></tr>
   </table>
 </div>
 

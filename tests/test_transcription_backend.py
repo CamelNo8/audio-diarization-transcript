@@ -92,6 +92,8 @@ class Test正常系:
         assert "beam_search" not in kwargs
         assert kwargs["greedy"]["best_of"] == WHISPER_CPP_BEST_OF
         assert kwargs["no_context"] is WHISPER_CPP_DECODE_PARAMS["no_context"]
+        # 窓をまたぐ文脈の引き継ぎを切る（no_context だけでは止まらない）。
+        assert kwargs["n_max_text_ctx"] == 0
         assert kwargs["context_params"]["use_gpu"] is True
 
     def test_モデルの置き場を渡す(self, 偽モデル, monkeypatch, tmp_path):
@@ -128,9 +130,13 @@ class Test境界値:
 
 
 class Test異常系:
-    def test_pywhispercppが無ければ導入方法つきのエラーになる(self, monkeypatch):
-        monkeypatch.setattr(backend, "_MODEL_CACHE", {})
-        monkeypatch.setitem(sys.modules, "pywhispercpp.model", None)
+    def test_読み込めなければ元の理由つきのエラーになる(self, monkeypatch):
+        # 「未導入」と「共有ライブラリが見つからない」を取り違えないよう理由を残す。
+        def 読み込み失敗(*_args, **_kwargs):
+            raise ImportError("libwhisper.so.1: cannot open shared object file")
 
-        with pytest.raises(ImportError, match="pywhispercpp"):
+        monkeypatch.setattr(backend, "_MODEL_CACHE", {})
+        monkeypatch.setattr("builtins.__import__", 読み込み失敗)
+
+        with pytest.raises(ImportError, match="libwhisper.so.1"):
             backend.transcribe_full(Path("audio.wav"))

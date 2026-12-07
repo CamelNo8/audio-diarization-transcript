@@ -29,10 +29,15 @@ logger = get_logger(__name__)
 #: モデルの読み込み（数GBの ggml 読み込み）が重いため ggml モデル名でキャッシュする。
 _MODEL_CACHE: dict[str, Any] = {}
 
-#: pywhispercpp が無いときの案内。
+#: pywhispercpp を import できないときの案内。
+#:
+#: 「未導入」と「導入済みだが共有ライブラリを読めない」を取り違えないよう、
+#: 元の例外メッセージを必ず添える（CUDA ソースビルドで rpath が
+#: 一時ディレクトリを指すと ``libwhisper.so.1`` が見つからず後者になる）。
 _INSTALL_HINT = (
-    "pywhispercpp が見つかりません。`uv pip install pywhispercpp` で導入してください"
-    "（NVIDIA GPU を使う場合は README の CUDA ビルド手順を参照）。"
+    "pywhispercpp を読み込めません: {reason}\n"
+    "未導入なら `uv pip install pywhispercpp`、"
+    "共有ライブラリが見つからない場合は README の CUDA ビルド手順を参照してください。"
 )
 
 
@@ -87,7 +92,7 @@ def _get_model(ggml_model: str) -> Any:
     try:
         from pywhispercpp.model import Model  # 遅延インポート（読み込みが重い）
     except ImportError as e:
-        raise ImportError(_INSTALL_HINT) from e
+        raise ImportError(_INSTALL_HINT.format(reason=e)) from e
 
     models_dir = resolve_model_dir()
     logger.info(f"Loading whisper.cpp model ({ggml_model}, models_dir={models_dir})...")

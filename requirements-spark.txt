@@ -24,8 +24,11 @@
 # --- whisper.cpp の CUDA ビルド (GPU で文字起こしする場合。上の後に1回だけ) ---------
 #   ntut
 #   export PATH=/usr/local/cuda/bin:$PATH        # nvcc (CUDA 13.0)
-#   export CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=121"   # GB10 = sm_121
-#   GGML_CUDA=1 uv pip install --no-cache --force-reinstall \
+#   #  rpath 指定は必須。付けないと _pywhispercpp*.so が一時ビルドディレクトリを探し、
+#   #  ImportError: libwhisper.so.1 で落ちる（2026-12-07 に実際に踏んだ）。
+#   #  --no-deps は下で固定した torch cu129 等を入れ替えさせないため。
+#   export CMAKE_ARGS='-DCMAKE_CUDA_ARCHITECTURES=121 -DCMAKE_INSTALL_RPATH=$ORIGIN -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON'
+#   GGML_CUDA=1 uv pip install --no-cache --force-reinstall --no-deps \
 #     "git+https://github.com/absadiki/pywhispercpp"
 #   # ggml モデルは models/ 配下へ初回自動DL (large-v3 で約3.1GB)。
 #   # 別マシンから scp する場合は WHISPER_CPP_MODEL_DIR でそのディレクトリを指す。

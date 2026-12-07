@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 自動字幕生成パイプラインへの改良</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>自動字幕生成パイプラインへの改良</h1>
+  <p class="meta">
+    作成日: 2026-12-01 ／ 更新: 2026-12-01（仕様確定） ／ 状態: <span class="status hold">承認待ち</span> ／
+    対象リポジトリ: <strong>新規プライベートリポジトリ</strong>（名前は未定・<a href="#open">7章</a>参照）
+  </p>
+</header>
+
+<h2>1. 目的</h2>
+
+<p>
+いまのアプリは <strong>3ステップ</strong>（①文字起こし → ②人が対応表 CSV を編集 → ③字幕生成）で、
+真ん中の「人が対応表を全行チェックする」工程がボトルネックになっている。
+</p>
+
+<p>
+これを <strong>字幕（SRT）まで自動で作り切る</strong> 形に変える。
+人の作業は「出来上がった字幕を最後に直す」だけにする。
+そのために、タイムスタンプの精度（音素レベルの強制アライメント）と
+話者名の精度（ジャンル別の話者埋め込みモデル）を上げる。
+</p>
+
+<pre><code>【いま】 文字起こしSRT ─▶ 人が対応表CSVを全行チェック ─▶ 字幕SRT
+                              ↑ ここが重い
+
+【これから】 文字起こし ─▶ 原稿照合 ─▶ 音素アライメント ─▶ 整形済み字幕SRT ─▶ 人が最終修正
+                                       (全部自動)</code></pre>
+
+<h2>2. いまのコードとの差分</h2>
+
+<p>設計書に書かれた工程のうち、すでにできているものは手を付けない。実際に作るのは <strong>「新規」「方式変更」「撤去」の5箇所だけ</strong>。</p>
+
+<table>
+  <thead>
+    <tr><th>工程</th><th>いまのコード</th><th>やること</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>① 16kHz/mono WAV 抽出、Mac→Spark 送信</td><td><code>src/common/audio.py</code> / <code>src/spark/client.py</code></td><td class="out">変更なし</td></tr>
+    <tr><td>② pyannote 3.1 で区間抽出＋話者分離</td><td><code>src/diarization/pipeline.py</code></td><td class="out">変更なし</td></tr>
+    <tr><td>③-B Whisper large-v3（transformers・bf16）</td><td><code>src/whisper_backends/transformers_backend.py</code></td><td class="out">変更なし</td></tr>
+    <tr><td>④ 原稿照合（SentenceTransformer + FAISS + WLIS）</td><td><code>src/matching.py</code></td><td><span class="verdict-mid">方式そのまま</span>＋比較前に「ひらがな正規化」を挟む</td></tr>
+    <tr><td>③-A 話者特定</td><td>pyannote の埋め込み <strong>1種類だけ</strong></td><td><span class="verdict-ng">新規</span> CAM++ / アニメ ECAPA をジャンルで切替</td></tr>
+    <tr><td>④ 音素強制アライメント（MMS_FA）</td><td>なし</td><td><span class="verdict-ng">新規</span></td></tr>
+    <tr><td>⑤ 1行15〜20文字・最大2行の改行整形</td><td>なし（CSV の本文をそのまま出力）</td><td><span class="verdict-ng">新規</span></td></tr>
+    <tr><td>3ステップの画面遷移</td><td><code>src/web/routes/</code> で Step1/2/3 に分割</td><td><span class="verdict-ng">変更</span> 一気通貫の自動実行にする</td></tr>
+    <tr><td>① ボーカル抽出 / denoise</td><td><code>src/diarization/vocals.py</code>＋<code>audio-separator</code></td><td><span class="verdict-ng">撤去</span>（精度が落ちたため）</td></tr>
+  </tbody>
+</table>
+
+<h2>3. 作る部品（1機能1ファイル）</h2>
+
+<pre><code>src/
+├── japanese_reading.py          ★新規 日本語テキスト → ひらがな／ローマ字
+├── forced_alignment.py          ★新規 テキスト＋音声波形 → 1文字ごとの開始・終了時刻
+├── subtitle_layout.py           ★新規 本文 → 1行15〜20文字・最大2行に改行
+├── speaker_embedding/           ★新規 話者埋め込みモデルの差し替え口
+│   ├── __init__.py              #   ジャンル名 → モデルを選ぶ
+│   ├── base.py                  #   共通インターフェース（波形 → 192次元ベクトル）
+│   ├── pyannote_model.py        #   いまのモデル（移設）
+│   ├── campplus_model.py        #   実写用 CAM++（ONNX）
+│   └── anime_ecapa_model.py     #   アニメ用 ECAPA-TDNN
+└── pipeline_auto.py             ★新規 ①〜⑤を順に呼ぶだけの司令塔</code></pre>
+
+<p>
+どの部品も <strong>引数で受け取って戻り値で返す</strong> 形にする（ファイルやグローバル変数に依存しない）。
+重いモデルの読み込みは呼び出し側に寄せ、計算ロジックだけを単体テストできるようにする。
+</p>
+
+<h3>3.1 <code>japanese_reading.py</code>（pykakasi のラッパー）</h3>
+
+<p><code>pykakasi</code> は1つで「ひらがな」と「ローマ字（ヘボン式）」の両方を出せるので、原稿照合用と MMS_FA 用を兼用する。</p>
+
+<table>
+  <thead><tr><th>関数</th><th>入力</th><th>出力</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td><code>to_hiragana(text)</code></td><td>漢字かな交じり文</td><td>ひらがな文字列</td><td>④ 原稿照合の前処理</td></tr>
+    <tr><td><code>to_romaji_tokens(text)</code></td><td>漢字かな交じり文</td><td><code>[(元の表記, ローマ字), ...]</code></td><td>④ MMS_FA 入力＋逆引き</td></tr>
+  </tbody>
+</table>
+
+<p>ローマ字化の補正ルール（<code>to_romaji_tokens</code> の内部で適用）:</p>
+
+<ol>
+  <li><strong>助詞の補正</strong> … 元表記が「は」で <code>hepburn</code> が <code>ha</code> なら <code>wa</code> に、「へ」→<code>e</code>、「を」→<code>o</code>。</li>
+  <li><strong>長音「ー」の展開</strong> … 変換の<strong>前</strong>に直前の母音を繰り返す（<code>すごーい</code>→<code>すごおい</code>→<code>sugooi</code>）。</li>
+  <li><strong>辞書外文字の除去</strong> … <code>re.sub(r"[^a-z']", "", romaji.lower())</code> で句読点・記号を落とす。</li>
+</ol>
+
+<div class="banner warn">
+  <h3>検証が必要な文字</h3>
+  <p>
+    MMS_FA の辞書は実機で確認したところ <code>a-z</code> と <code>'</code> の29ラベルだけ。
+    上の3ルールで足りるのは確認済みだが、<strong>促音「っ」・撥音「ん」・拗音（しゃ/きょ等）</strong> が
+    <code>pykakasi</code> でどう出るかは実データで確かめてからテストを書く。
+  </p>
+</div>
+
+<h3>3.2 <code>forced_alignment.py</code>（torchaudio MMS_FA）</h3>
+
+<p>
+Mac（torchaudio 2.7.1）で <code>torchaudio.pipelines.MMS_FA</code> が読めることは<strong>すでに確認済み</strong>。
+追加ライブラリは不要。
+</p>
+
+<pre><code>align(waveform, sample_rate, tokens) -> list[CharTiming]
+  tokens: [(元の表記, ローマ字), ...]  ← japanese_reading が作る
+  戻り値: 元の表記ごとの (開始秒, 終了秒, スコア)</code></pre>
+
+<p>MMS_FA が出した単語ごとの時刻を、そのまま <code>元の表記</code>（「今日」「天気」など）の時刻として割り当てる。</p>
+
+<h3>3.3 <code>speaker_embedding/</code>（ジャンル別の話者埋め込み）</h3>
+
+<table>
+  <thead><tr><th>ジャンル</th><th>モデル</th><th>入手元</th><th>必要なライブラリ</th><th>次元</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>実写（映画・ドラマ・バラエティ）</td>
+      <td>CAM++ <code>campplus_cn_en_common_200k.onnx</code></td>
+      <td>HF <code>welcomyou/campplus-3dspeaker-200k-onnx</code>（Apache-2.0）</td>
+      <td><code>onnxruntime</code>（導入済）＋<code>kaldi_native_fbank</code></td>
+      <td>192</td>
+    </tr>
+    <tr>
+      <td>アニメ</td>
+      <td>ECAPA-TDNN (GroupNorm) <code>char</code> / <code>va</code></td>
+      <td>HF <code>litagin/anime_speaker_embedding_ecapa_tdnn_groupnorm</code>（MIT）</td>
+      <td><code>anime_speaker_embedding</code></td>
+      <td>192</td>
+    </tr>
+    <tr>
+      <td>（従来・フォールバック）</td>
+      <td>pyannote embedding</td>
+      <td>いまと同じ</td>
+      <td>追加なし</td>
+      <td>—</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="banner warn">
+  <h3>ここが今回いちばん影響が大きい</h3>
+  <ul>
+    <li>
+      <strong>登録済みの音声特徴DBは作り直しが必要。</strong>
+      3モデルはどれも192次元だが <em>ベクトル空間が別物</em>なので、
+      pyannote で登録した特徴と CAM++ の特徴を比べても意味がない。
+      <code>voice_databases/</code> と <code>embedding_cache/</code> を<strong>モデルごとに分けて持つ</strong>設計にし、
+      ジャンルを切り替えたら登録し直す。
+    </li>
+    <li>
+      <strong>しきい値（コサイン距離）の再チューニングが必須。</strong>
+      いまの値は pyannote 用。モデルを変えたら距離の出方が変わるので、
+      既存の知見（登録音声が短いと距離が下がらない）を踏まえて測り直す。
+    </li>
+    <li>
+      <code>anime_speaker_embedding</code> は公開ドキュメント上 <strong>音声ファイルのパスを渡す API しかない</strong>。
+      いまのコードはクラスタの波形を直接渡しているので、
+      <strong>クラスタごとに一時 WAV を書き出して渡す</strong>（<code>base.py</code> がその差を吸収する）。
+    </li>
+    <li>
+      ユーザー提示の ModelScope ID <code>iic/speech_campplus_sv_zh_en_16k-common_advanced</code> と
+      <code>iic/speech_campplus_sv_zh-cn_16k-common</code> は別モデル。
+      前者から変換された ONNX が HF にあるので、<strong>ModelScope 依存を避けて ONNX 版を採用する</strong>。
+    </li>
+  </ul>
+</div>
+
+<h3>3.4 <code>subtitle_layout.py</code>（改行整形）</h3>
+
+<p>定数は <code>src/config.py</code> に置く（マジックナンバーを散らさない）。</p>
+
+<pre><code>MAX_CHARS_PER_LINE = 20        # 1行の最大文字数（確定）
+MAX_LINES = 2                  # 最大行数
+MIN_DISPLAY_SEC = 1.0          # 最短表示時間
+MAX_DISPLAY_SEC = 7.0          # 最長表示時間
+SPEAKER_NAME_TEMPLATE = "（{name}）{text}"   # 話者名の表記（確定）</code></pre>
+
+<p>句読点・助詞の切れ目を優先して折り返す。収まらない場合は字幕を分割し、時刻を文字数比で割り振る。</p>
+
+<h3>3.5 話者名を付ける条件（確定）</h3>
+
+<p>
+本来は「画面に映っている人が話しているときは話者名を付けない」のが字幕の作法だが、
+映像認識を使っていないので画面内の人物が分からない。
+そのため <strong>話者が交代したときと、同時発話のときだけ</strong> 話者名を付ける。
+</p>
+
+<table>
+  <thead><tr><th>状況</th><th>出力</th></tr></thead>
+  <tbody>
+    <tr><td>直前の字幕と<strong>同じ話者</strong>が続いている</td><td>本文のみ（話者名なし）</td></tr>
+    <tr><td><strong>話者が交代した</strong></td><td><code>（太郎）やあ</code></td></tr>
+    <tr><td><strong>同時発話</strong>で、区間がずれていて双方に文字起こしがある</td><td>話者ごとに行を分ける<br><code>（太郎）やあ</code><br><code>（花子）おかえり</code></td></tr>
+    <tr><td><strong>同時発話</strong>で、完全に重なっている（下のバナー参照）</td><td>長い方の話者1人として出し、対応表CSVに印を残す</td></tr>
+    <tr><td>話者が「未知の話者」</td><td>交代扱いで付ける（名前は未知話者のラベル）</td></tr>
+  </tbody>
+</table>
+
+<div class="banner warn">
+  <h3>同時発話は「分けられないことがある」</h3>
+  <p>
+    pyannote は<strong>誰がいつ話したか</strong>の被りは検出できるが、
+    Whisper は<strong>混ざった音声から2人のセリフを分離できない</strong>。
+    完全に重なった発話では、片方だけ、または2人分が混ざった1つのテキストしか返らない。
+  </p>
+  <p>
+    そのため「話者ごとに行を分ける」が成立するのは、
+    <strong>区間が部分的にずれていて、それぞれに文字起こしが付いた場合</strong>に限られる。
+    完全に重なった区間は、長い方の話者1人として出し、
+    対応表CSVには「同時発話あり」の印を残して人が直せるようにする。
+  </p>
+</div>
+
+<div class="banner note">
+  <h3>同時発話の行数について</h3>
+  <p>
+    同時発話は2人なら2行でちょうど <code>MAX_LINES = 2</code> に収まるが、
+    <strong>3人以上が同時に話した場合</strong>は2行を超える。
+    その場合は発話が長い上位2人を残す（残りは落とす）。
+    3人以上の同時発話は実素材で頻度を確認してから、必要なら扱いを見直す。
+  </p>
+</div>
+
+<h2>4. 追加・削除するライブラリ</h2>
+
+<div class="banner info">
+  <h3>インストール前に承認をもらう項目</h3>
+  <table>
+    <thead><tr><th>操作</th><th>パッケージ</th><th>理由</th></tr></thead>
+    <tbody>
+      <tr><td>追加</td><td><code>pykakasi</code></td><td>ひらがな正規化（原稿照合）とローマ字化（MMS_FA）を1つで賄う</td></tr>
+      <tr><td>追加</td><td><code>kaldi-native-fbank</code></td><td>CAM++(ONNX) が要求する80次元 fbank の計算に必要</td></tr>
+      <tr><td>追加</td><td><code>anime_speaker_embedding</code></td><td>アニメ特化 ECAPA-TDNN の公式ラッパー</td></tr>
+      <tr><td><span class="verdict-ng">削除</span></td><td><code>audio-separator[gpu]</code> / <code>[cpu]</code></td><td>ボーカル抽出を使わない方針になったため</td></tr>
+      <tr><td>追加なし</td><td><code>torchaudio</code> の MMS_FA</td><td>導入済みの 2.7.1 で動作確認済み</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>5. テスト方針（TDD）</h2>
+
+<p>モックするのは外部モデルの読み込みだけ。ロジックは実データなしで検証する。</p>
+
+<table>
+  <thead><tr><th>対象</th><th>正常系</th><th>境界値</th><th>異常系</th></tr></thead>
+  <tbody>
+    <tr><td><code>japanese_reading</code></td><td>漢字かな交じり文のひらがな／ローマ字化、助詞「は→wa」</td><td>空文字列、記号だけ、長音「ー」1文字</td><td>None・数値を渡すと TypeError</td></tr>
+    <tr><td><code>forced_alignment</code></td><td>短い波形＋2単語で時刻が昇順に出る</td><td>単語1個、無音のみ</td><td>辞書外文字が混ざると ValueError</td></tr>
+    <tr><td><code>subtitle_layout</code></td><td>40文字が2行＋2字幕に分かれる</td><td>ちょうど20文字、空文字列、1文字</td><td>終了時刻＜開始時刻で ValueError</td></tr>
+    <tr><td><code>speaker_embedding</code></td><td>ジャンル名から正しいモデルが選ばれる</td><td>未知のジャンル名</td><td>モデル未ダウンロードで分かるエラー文</td></tr>
+  </tbody>
+</table>
+
+<h2>6. ToDo</h2>
+
+<p>ステータスは進捗に応じてこの HTML を都度更新する。全部終わったら <code>docs/specs/archive/</code> へ移す。</p>
+
+<div class="phase">
+  <h3>Phase 0: 新リポジトリへの移行</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>0-1</td><td>GitHub で空のプライベートリポジトリを作る（クライアント作業）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>0-2</td><td>この仕様書をコミットしてから clone し、<code>origin</code> を新リポジトリへ差し替えて push</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>0-3</td><td><code>upstream</code> に本家を登録し直す（更新を取り込めるようにする）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>0-4</td><td><code>pyproject.toml</code> の <code>name</code> / <code>description</code> を新しい用途に合わせる</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 1: ボーカル抽出（denoise）の撤去</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>1-1</td><td><code>src/diarization/vocals.py</code> と呼び出し箇所・関連テストを削除（削除前に対象パスを提示して承認を取る）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-2</td><td>Web UI / CLI の denoise オプションを外す</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-3</td><td><code>pyproject.toml</code> から <code>audio-separator</code> を外し、README を同じコミットで更新</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>1-4</td><td>既存テストが全部通ることを確認（出力を提示）</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 2: 日本語読み変換の部品</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>2-1</td><td><code>pykakasi</code> の出力を実データで確認（促音・撥音・拗音・長音）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-2</td><td><code>tests/test_japanese_reading.py</code> を先に書き、失敗を確認して出力を提示（Red）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-3</td><td><code>src/japanese_reading.py</code> を実装（Green）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>2-4</td><td><code>src/matching.py</code> の比較前にひらがな正規化を差し込み、精度が落ちていないか既存素材で確認</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 3: 音素強制アライメント（MMS_FA）</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>3-1</td><td><code>tests/test_forced_alignment.py</code> を先に書き、失敗を確認（Red）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-2</td><td><code>src/forced_alignment.py</code> を実装（Green）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-3</td><td>実素材1本でアライメント結果を目視確認し、Whisper の概算時刻との差を測る</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>3-4</td><td>Spark（GB10 / CUDA）でも動くことを確認</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 4: 字幕の改行整形</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>4-1</td><td>整形ルールの最終確定</td><td><span class="status done">決定済</span></td></tr>
+      <tr><td>4-2</td><td><code>tests/test_subtitle_layout.py</code> を先に書き、失敗を確認（Red）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>4-3</td><td><code>src/subtitle_layout.py</code> を実装（Green）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>4-4</td><td><code>src/subtitle_gen.py</code> から呼び出して SRT に反映</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 5: ジャンル別の話者埋め込みモデル</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>5-1</td><td>共通インターフェース <code>speaker_embedding/base.py</code> を決め、いまの pyannote 実装を移設（振る舞いは変えない）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>5-2</td><td>CAM++(ONNX) 実装＋テスト。fbank 計算は実音声で数値を確認</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>5-3</td><td>アニメ ECAPA 実装＋テスト（<code>char</code> / <code>va</code> を選べるようにする）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>5-4</td><td>音声特徴DB・埋め込みキャッシュをモデルごとに分離</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>5-5</td><td>Web UI に「実写／アニメ」の選択を追加し、<strong>ジャンルごとに使う音声特徴DBを記憶して切り替える</strong></td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>5-6</td><td>モデルごとのしきい値を測り直して <code>config.py</code> に反映</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 6: 一気通貫の自動実行</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>6-1</td><td><code>src/pipeline_auto.py</code> で ①〜⑤ を順に呼ぶ（各部品は既存のまま使う）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>6-2</td><td>Web UI を「音声＋ジャンル＋任意の原稿を投げたら字幕SRTが落ちてくる」1画面にする</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>6-3</td><td>対応表 CSV は中間成果物として残す（あとから直せるように）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>6-4</td><td>実素材1本を通して完走を確認し、所要時間を記録</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 7: 仕上げ</h3>
+  <table>
+    <thead><tr><th>No.</th><th>内容</th><th>状態</th></tr></thead>
+    <tbody>
+      <tr><td>7-1</td><td>README を実態に合わせる（フロー図・コマンド・依存関係）</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>7-2</td><td><code>ruff</code> が通ることを確認</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>7-3</td><td>全テストを実行し、結果を提示</td><td><span class="status todo">未着手</span></td></tr>
+      <tr><td>7-4</td><td>この仕様書を <code>docs/specs/archive/</code> へ移動</td><td><span class="status todo">未着手</span></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2 id="open">7. 決定事項と残っている確認事項</h2>
+
+<h3>7.1 決定したこと（2026-12-01）</h3>
+
+<table>
+  <thead><tr><th>項目</th><th>決定</th></tr></thead>
+  <tbody>
+    <tr><td>1行の最大文字数</td><td><strong>20文字</strong>・最大2行</td></tr>
+    <tr><td>話者名の表記</td><td><code>（太郎）本文</code></td></tr>
+    <tr><td>話者名を付ける条件</td><td><strong>話者交代時と同時発話時のみ</strong>（同じ話者が続く間は付けない）</td></tr>
+    <tr><td>同時発話の出し方</td><td>1つの字幕の中で<strong>話者ごとに行を分ける</strong></td></tr>
+    <tr><td>ジャンル選択</td><td><strong>実写／アニメ の2択</strong>。ジャンルごとに使う音声特徴DBを記憶して切り替える</td></tr>
+    <tr><td>アニメの既定バリアント</td><td><code>char</code>（キャラクター単位）</td></tr>
+    <tr><td>原稿照合の方式</td><td>既存の SentenceTransformer + FAISS + WLIS を<strong>そのまま使う</strong>（前処理にひらがな正規化を足すだけ）</td></tr>
+    <tr><td>人の作業</td><td>字幕SRTまで自動生成し、<strong>人は最後に出来上がった字幕を直すだけ</strong></td></tr>
+    <tr><td>修論の評価実験</td><td><strong>この仕様書の対象外</strong>（クライアント側で実施）</td></tr>
+  </tbody>
+</table>
+
+<h3>7.2 残っている確認事項</h3>
+
+<table>
+  <thead><tr><th>No.</th><th>確認したいこと</th><th>なぜ必要か</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Q1</td>
+      <td>新しいプライベートリポジトリの<strong>名前</strong></td>
+      <td>Phase 0 が始められない</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>7.3 実装中に実素材で確かめること</h3>
+
+<ul>
+  <li><code>pykakasi</code> での促音「っ」・撥音「ん」・拗音（しゃ/きょ等）のローマ字出力（Phase 2-1）</li>
+  <li>3人以上の同時発話の頻度（Phase 4、少なければ上位2人で十分）</li>
+  <li>モデルごとのコサイン距離のしきい値（Phase 5-6）</li>
+</ul>
+
+<footer class="page">
+  作成: 2026-12-01 ／ この仕様書は進捗に応じて更新する。
+</footer>
+
+</div>
+</body>
+</html>
