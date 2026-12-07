@@ -21,3 +21,6 @@ certs/
 
 # whisper.cpp の ggml モデル（数GB）
 models/
+
+# パイプラインのログCSV（毎回上書き・残す必要なし）
+logs/

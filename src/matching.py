@@ -32,6 +32,7 @@ from src.subtitle.alignment import (
     process_final_results,
 )
 from src.subtitle.loader import load_scripts_from_csv, load_stt_from_srt
+from src.subtitle import matching_log
 from src.subtitle.ngram import create_ngrams
 from src.subtitle.report import display_summary, export_results_to_csv
 
@@ -90,6 +91,7 @@ def run_matching(
         matched_stt_ids,
         filename=mapping_csv_path,
     )
+    matching_log.write_log(matched_pairs)
     display_summary(scripts, stt, matched_pairs, matched_script_ids, matched_stt_ids)
     logger.info(f"[run_matching] DONE in {time.time() - t_start:.2f}s")
 

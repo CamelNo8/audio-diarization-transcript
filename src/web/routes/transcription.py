@@ -15,14 +15,18 @@ from fastapi.responses import HTMLResponse
 import src.voice_db.registry as vdb
 from src.common.files import remove_quietly
 from src.common.filenames import safe_output_name
+from src.common.log_csv import write_log_csv
 from src.common.logging import get_logger
+from src.common.stage_tracker import STATUS_PENDING, StageTracker
 from src.config import (
     DEFAULT_DIARIZATION_MODEL,
     DEFAULT_EMBEDDING_MODEL,
     DEFAULT_SPEAKER_THRESHOLD,
     DEFAULT_TRANSCRIPTION_SRT_NAME,
     DEFAULT_WHISPER_MODEL,
+    STAGE_DURATIONS_LOG_NAME,
 )
+from src.diarization.processor import STAGE_NAMES
 from src.diarization.registry import SUPPORTED_REGISTRY_EXTENSIONS
 from src.speaker_verification import load_verifier
 from src.transcription import (
@@ -115,7 +119,7 @@ async def process_transcription(
             hf_token=hf_token,
         )
         start_worker(run)
-        return _render_progress(request, run.job_id)
+        return _render_progress(request, run.job_id, jobs.load_job(run.job_id))
 
     except WebInputError as e:
         return render_error(request, str(e))
@@ -135,7 +139,7 @@ async def transcription_status(request: Request, job_id: str):
         return render_error(request, message)
     if job.get("status") == jobs.STATUS_DONE:
         return _render_success(request, job)
-    return _render_progress(request, job_id)
+    return _render_progress(request, job_id, job)
 
 
 def start_worker(run: _TranscriptionRun) -> None:
@@ -153,10 +157,11 @@ def run_job(run: _TranscriptionRun) -> None:
     ワーカースレッドの入口。ここから先で起きた例外は画面に届かないため、
     すべて捕まえてジョブの ``error`` に残す。
     """
+    tracker = _make_stage_tracker(run.job_id)
     try:
         jobs.update_job(run.job_id, status=jobs.STATUS_RUNNING)
         with capture_root_logs() as log_buffer:
-            result = _run_transcription(run)
+            result = _run_transcription(run, tracker)
         log_text = log_buffer.getvalue()
 
         if result is None:
@@ -176,6 +181,16 @@ def run_job(run: _TranscriptionRun) -> None:
             status=jobs.STATUS_ERROR,
             error=f"エラーが発生しました: {e}",
         )
+    finally:
+        write_log_csv(STAGE_DURATIONS_LOG_NAME, tracker.rows())
+
+
+def _make_stage_tracker(job_id: str) -> StageTracker:
+    """工程が進むたびにジョブへ書き込むトラッカーを作る。
+
+    画面はジョブの ``stages`` を読むだけなので、通知の中身は保存するだけでよい。
+    """
+    return StageTracker(on_change=lambda stages: jobs.update_job(job_id, stages=stages))
 
 
 def _require_ffmpeg() -> None:
@@ -274,7 +289,9 @@ def _resolve_output_paths(output_srt_name: str) -> Tuple[Path, Path]:
     return storage.temp_path(csv_name), storage.temp_path(srt_name)
 
 
-def _run_transcription(run: _TranscriptionRun) -> Optional[TranscriptionOutputs]:
+def _run_transcription(
+    run: _TranscriptionRun, stage_tracker: StageTracker
+) -> Optional[TranscriptionOutputs]:
     """文字起こしを実行して生成物を返す。失敗時は ``None``。"""
     csv_path, srt_path = _resolve_output_paths(run.options.output_srt_name)
 
@@ -294,6 +311,7 @@ def _run_transcription(run: _TranscriptionRun) -> Optional[TranscriptionOutputs]
         settings=_to_settings(run),
         identifier=identifier,
         unknown_clusters_dir=jobs.job_dir(run.job_id),
+        stage_tracker=stage_tracker,
     )
 
 
@@ -342,7 +360,9 @@ def _build_job(run: _TranscriptionRun, result: TranscriptionOutputs) -> Dict[str
     }
 
 
-def _render_progress(request: Request, job_id: str):
+def _render_progress(
+    request: Request, job_id: str, job: Optional[Dict[str, Any]] = None
+):
     """進捗パネルを返す。htmx がこの断片自身を定期的に取り直す。"""
     return templates.TemplateResponse(
         request,
@@ -350,8 +370,26 @@ def _render_progress(request: Request, job_id: str):
         {
             "job_id": job_id,
             "poll_interval": POLL_INTERVAL,
+            "stages": _progress_stages(job),
         },
     )
+
+
+def _progress_stages(job: Optional[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """画面に出す工程の一覧を作る。
+
+    工程の数と並びは常に :data:`~src.diarization.processor.STAGE_NAMES` に
+    従い、ジョブに記録があるものだけ状態を差し替える（まだ始まっていない
+    工程も「待機」として見せるため）。
+    """
+    recorded = {
+        stage["name"]: stage.get("status", STATUS_PENDING)
+        for stage in ((job or {}).get("stages") or [])
+    }
+    return [
+        {"name": name, "status": recorded.get(name, STATUS_PENDING)}
+        for name in STAGE_NAMES
+    ]
 
 
 def _render_success(request: Request, job: Dict[str, Any]):

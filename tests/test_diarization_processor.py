@@ -10,8 +10,14 @@ import pytest
 from pyannote.core import Segment
 
 from src.common.csv_io import read_rows
+from src.common.stage_tracker import StageTracker
+from src.config import (
+    LOGS_DIR_ENV,
+    SPEAKER_DISTANCES_LOG_NAME,
+    SPEAKER_MATCHING_LOG_NAME,
+)
 from src.diarization import transcript
-from src.diarization.processor import AudioProcessor
+from src.diarization.processor import STAGE_NAMES, AudioProcessor
 from src.diarization.transcript import CSV_HEADER
 
 
@@ -178,3 +184,57 @@ class Test話者分離結果のRTTM出力:
 
         assert 結果 is True, "RTTM は副産物であり、字幕生成の成否とは無関係"
         assert 出力パス.is_file()
+
+
+class Test工程の記録:
+    def test_工程が順番に記録される(self, プロセッサ, monkeypatch, tmp_path):
+        processor, _ = プロセッサ
+        monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path / "logs"))
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        tracker = StageTracker()
+        processor.stage_tracker = tracker
+
+        processor.process_and_save_to_csv()
+
+        assert [s["name"] for s in tracker.stages()] == list(STAGE_NAMES)
+
+    def test_すべての工程が完了になる(self, プロセッサ, monkeypatch, tmp_path):
+        processor, _ = プロセッサ
+        monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path / "logs"))
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+        tracker = StageTracker()
+        processor.stage_tracker = tracker
+
+        processor.process_and_save_to_csv()
+
+        assert {s["status"] for s in tracker.stages()} == {"done"}
+
+    def test_文字起こしで失敗した工程はerrorになる(
+        self, プロセッサ, monkeypatch, tmp_path
+    ):
+        def 失敗する(self):
+            raise RuntimeError("失敗")
+
+        processor, _ = プロセッサ
+        monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path / "logs"))
+        monkeypatch.setattr(AudioProcessor, "_transcribe", 失敗する)
+        tracker = StageTracker()
+        processor.stage_tracker = tracker
+
+        結果 = processor.process_and_save_to_csv()
+
+        assert 結果 is False
+        assert tracker.stages()[-1] == {"name": "文字起こし", "status": "error"}
+
+
+class Test照合ログの書き出し:
+    def test_照合の直後にログCSVが書かれる(self, プロセッサ, monkeypatch, tmp_path):
+        置き場 = tmp_path / "logs"
+        processor, _ = プロセッサ
+        monkeypatch.setenv(LOGS_DIR_ENV, str(置き場))
+        monkeypatch.setattr(AudioProcessor, "_transcribe", lambda self: [])
+
+        processor.process_and_save_to_csv()
+
+        assert (置き場 / SPEAKER_MATCHING_LOG_NAME).is_file()
+        assert (置き場 / SPEAKER_DISTANCES_LOG_NAME).is_file()

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 from src.common.csv_io import read_dict_rows
 from src.common.logging import get_logger
+from src.common.stage_tracker import StageTracker
 from src.common.timecode import colon_ms_to_comma_ms
 from src.config import (
     DEFAULT_DIARIZATION_MODEL,
@@ -69,6 +70,7 @@ def transcribe_to_srt(
     settings: TranscriptionSettings,
     identifier: Optional[SpeakerIdentifier] = None,
     unknown_clusters_dir: Optional[Path] = None,
+    stage_tracker: Optional[StageTracker] = None,
 ) -> Optional[TranscriptionOutputs]:
     """映像/音声を文字起こしし、話者名つきの字幕 SRT を書き出す。
 
@@ -80,6 +82,7 @@ def transcribe_to_srt(
         identifier: :func:`src.speaker_verification.load_verifier` が返した照合器。
             ``None`` なら話者名は付けず ``Unknown_NN`` のままにする。
         unknown_clusters_dir: 未登録話者の代表音声の保存先。``None`` なら保存しない。
+        stage_tracker: 工程の記録先。``None`` なら記録だけ内部で持つ（画面には出ない）。
 
     Returns:
         生成物。途中で失敗した場合は ``None``。
@@ -94,6 +97,7 @@ def transcribe_to_srt(
         identifier=identifier,
         denoise=separator_model is not None,
         separator_model=separator_model,
+        stage_tracker=stage_tracker,
     ) as processor:
         is_success = processor.process_and_save_to_csv(
             known_num_speakers=settings.num_speakers

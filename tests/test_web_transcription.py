@@ -13,6 +13,8 @@ import shutil
 import pytest
 
 import src.web.jobs as jobs
+from src.config import LOGS_DIR_ENV, STAGE_DURATIONS_LOG_NAME
+from src.diarization.processor import STAGE_NAMES
 
 WAV_BYTES = b"RIFF----WAVEfmt "
 
@@ -356,3 +358,100 @@ class Test文字起こし:
 
         assert response.status_code == 200
         assert "DBエラー" in response.text
+
+
+class Test工程の進捗表示:
+    """「お待ちください」1枚ではなく、工程の一覧を出す。"""
+
+    def test_進捗パネルに工程の一覧が出る(
+        self,
+        client,
+        文字起こしをモックにする,
+        ワーカーを起動しない,
+        作業ディレクトリ,
+        ジョブ保存先,
+    ):
+        response = client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+        )
+
+        for 工程名 in STAGE_NAMES:
+            assert 工程名 in response.text
+
+    def test_終わった工程には完了の印が付く(
+        self,
+        client,
+        文字起こしをモックにする,
+        ワーカーを起動しない,
+        作業ディレクトリ,
+        ジョブ保存先,
+    ):
+        client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+        )
+        job_id = _唯一のジョブID(ジョブ保存先)
+        jobs.update_job(
+            job_id,
+            stages=[
+                {"name": "前処理", "status": "done"},
+                {"name": "話者分離", "status": "running"},
+            ],
+        )
+
+        response = client.get(f"/process/transcription/{job_id}/status")
+
+        assert 'data-status="done"' in response.text
+        assert 'data-status="running"' in response.text
+
+    def test_まだ始まっていない工程は待機のままになる(
+        self,
+        client,
+        文字起こしをモックにする,
+        ワーカーを起動しない,
+        作業ディレクトリ,
+        ジョブ保存先,
+    ):
+        response = client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+        )
+
+        assert response.text.count('data-status="pending"') == len(STAGE_NAMES)
+
+    def test_実行中はポーリングが続く(
+        self,
+        client,
+        文字起こしをモックにする,
+        ワーカーを起動しない,
+        作業ディレクトリ,
+        ジョブ保存先,
+    ):
+        response = client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+        )
+
+        assert "hx-trigger" in response.text
+
+
+class Test所要時間のログ:
+    def test_ジョブが終わると所要時間CSVが書かれる(
+        self,
+        client,
+        文字起こしをモックにする,
+        作業ディレクトリ,
+        ジョブ保存先,
+        monkeypatch,
+        tmp_path,
+    ):
+        置き場 = tmp_path / "logs"
+        monkeypatch.setenv(LOGS_DIR_ENV, str(置き場))
+
+        client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+        )
+
+        assert (置き場 / STAGE_DURATIONS_LOG_NAME).is_file()

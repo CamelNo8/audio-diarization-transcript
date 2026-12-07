@@ -21,6 +21,7 @@ from src.common.audio import extract_audio
 from src.common.csv_io import write_rows
 from src.common.files import remove_quietly
 from src.common.logging import get_logger
+from src.common.stage_tracker import StageTracker
 from src.diarization import clusters as clusters_mod
 from src.diarization.clusters import ClusterAssignments
 from src.diarization.pipeline import (
@@ -28,7 +29,7 @@ from src.diarization.pipeline import (
     select_device,
     unwrap_diarization,
 )
-from src.diarization import transcript
+from src.diarization import transcript, verification_log
 from src.diarization.speaker_identifier import SpeakerIdentifier
 from src.diarization.vocals import extract_vocals
 from src import speaker_verification
@@ -38,6 +39,22 @@ logger = get_logger(__name__)
 
 #: 文字起こしの言語。
 TRANSCRIPTION_LANGUAGE = "ja"
+
+#: 工程の名前。画面（Web UI）と ``stage_durations.csv`` の両方でこれを使う。
+STAGE_PREPARE = "前処理"
+STAGE_DIARIZATION = "話者分離"
+STAGE_VERIFICATION = "話者照合"
+STAGE_TRANSCRIPTION = "文字起こし"
+STAGE_OUTPUT = "出力"
+
+#: 工程の並び（この順に実行される）。
+STAGE_NAMES = (
+    STAGE_PREPARE,
+    STAGE_DIARIZATION,
+    STAGE_VERIFICATION,
+    STAGE_TRANSCRIPTION,
+    STAGE_OUTPUT,
+)
 
 
 def create_transcript_csv_path(audio_file_path: Path) -> Path:
@@ -66,6 +83,7 @@ class AudioProcessor:
         identifier: Optional[SpeakerIdentifier] = None,
         denoise: bool = False,
         separator_model: Optional[str] = None,
+        stage_tracker: Optional[StageTracker] = None,
     ):
         self.audio_file = audio_file
         self.output_csv_path = output_csv_path
@@ -75,6 +93,8 @@ class AudioProcessor:
         self.identifier = identifier
         self.denoise = denoise
         self.separator_model = separator_model
+        # 渡されなければ、通知先の無いトラッカーを持つ（CLI は記録だけ残る）。
+        self.stage_tracker = stage_tracker or StageTracker()
 
         self.temp_wav_path: Optional[Path] = None
         self.assignments = ClusterAssignments()
@@ -153,15 +173,21 @@ class AudioProcessor:
             書き出す。「完走したら CSV が存在する」という後段（CLI・Web UI）の
             前提を満たすため。
         """
-        self.prepare_audio()
+        with self.stage_tracker.stage(STAGE_PREPARE):
+            self.prepare_audio()
 
-        diarization = self._run_diarization(known_num_speakers)
-        if diarization is None:
-            return False
-        self._assign_speakers(diarization)
+        with self.stage_tracker.stage(STAGE_DIARIZATION):
+            diarization = self._run_diarization(known_num_speakers)
+            if diarization is None:
+                return False
+
+        with self.stage_tracker.stage(STAGE_VERIFICATION):
+            self._assign_speakers(diarization)
+            verification_log.write_logs(self.assignments)
 
         try:
-            segments = self._transcribe()
+            with self.stage_tracker.stage(STAGE_TRANSCRIPTION):
+                segments = self._transcribe()
         except Exception as e:
             logger.error(f"Error during whisper transcription: {e}", exc_info=True)
             return False
@@ -169,7 +195,8 @@ class AudioProcessor:
         if not segments:
             logger.warning("No speech segments detected by Whisper.")
 
-        return self._write_transcript_csv(diarization, segments)
+        with self.stage_tracker.stage(STAGE_OUTPUT):
+            return self._write_transcript_csv(diarization, segments)
 
     def _run_diarization(self, known_num_speakers: Optional[int]):
         """話者分離を実行する。失敗した場合はログを残して ``None`` を返す。"""

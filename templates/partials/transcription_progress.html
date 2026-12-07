@@ -1,5 +1,6 @@
 {# 自分自身を outerHTML で置き換えるので、完了時に返る断片に hx-trigger が
    無ければポーリングは自然に止まる（JavaScript は不要）。 #}
+{% set 印 = {"done": "✓", "running": "●", "error": "×", "pending": "・"} %}
 <div class="dads-banner dads-banner--info dads-fade-in"
      role="status"
      aria-live="polite"
@@ -9,6 +10,14 @@
     <span class="dads-spinner dads-banner__icon" aria-hidden="true"></span>
     <div class="dads-banner__body">
         <p class="dads-banner__title">文字起こし中です</p>
+        <ul class="dads-stage-list">
+            {% for stage in stages %}
+            <li class="dads-stage-list__item" data-status="{{ stage.status }}">
+                <span class="dads-stage-list__mark" aria-hidden="true">{{ 印[stage.status] }}</span>
+                {{ stage.name }}
+            </li>
+            {% endfor %}
+        </ul>
         <p>音声の長さによって、数分から数十分かかります。この画面は開いたままにしてください。</p>
     </div>
 </div>

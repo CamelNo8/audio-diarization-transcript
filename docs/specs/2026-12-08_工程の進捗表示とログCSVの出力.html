@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 工程の進捗表示とログCSVの出力</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>工程の進捗表示と、ログCSVの出力</h1>
+  <p class="meta">
+    作成日: 2026-12-08 ／ 状態: <span class="status doing">実装中</span> ／
+    対象: <code>src/diarization/processor.py</code>・<code>src/web/routes/transcription.py</code>・
+    <code>templates/partials/transcription_progress.html</code>・<code>src/matching.py</code>・
+    新規 <code>src/common/stage_tracker.py</code>・<code>src/diarization/verification_log.py</code>・
+    <code>src/subtitle/matching_log.py</code>・<code>src/config.py</code>・<code>.gitignore</code>
+  </p>
+</header>
+
+<h2>1. 目的</h2>
+
+<p>
+いまの Step 1 は、全工程（前処理 → 話者分離 → 話者照合 → 文字起こし → 出力）が終わるまで
+「文字起こし中です」の1枚しか出ない。どこまで進んだか・どこで止まったかが分からない。
+</p>
+
+<p>
+あわせて、精度を見直すための数値が画面にもファイルにも残っていない。
+話者照合のスコアと、字幕マッチングのスコアを CSV で残す。
+</p>
+
+<div class="banner info">
+  <h3>決まっていること（2026-12-08 クライアント確定）</h3>
+  <ul>
+    <li>進捗は<strong>終わった工程を積み上げて表示</strong>する（「✓ 話者分離 / ● 文字起こし中」）</li>
+    <li>各工程の<strong>所要時間は画面に出さず</strong>、CSV で <code>logs/</code> に置く</li>
+    <li>話者照合は <strong>1つの CSV（クラスタごとの結果）＋ 全話者の距離の CSV</strong> の2本</li>
+    <li>マッチングは<strong>採用されたペアだけ</strong></li>
+    <li>置き場は <strong><code>logs/</code> 直置き・毎回上書き</strong></li>
+  </ul>
+</div>
+
+<h2>2. 出力するログ（4ファイル）</h2>
+
+<p>
+いずれも UTF-8（BOM つき。Excel でそのまま開けるよう既存の CSV 出力に合わせる）、
+リポジトリ直下の <code>logs/</code> へ書き、同名ファイルは毎回上書きする。
+</p>
+
+<h3>2-1. <code>logs/speaker_matching.csv</code> — 話者照合の結果（1行 = 1クラスタ）</h3>
+
+<table>
+  <tr><th>列</th><th>内容</th></tr>
+  <tr><td><code>cluster_label</code></td><td>話者分離が付けたラベル（<code>SPEAKER_00</code> 等）</td></tr>
+  <tr><td><code>matched_label</code></td><td>割り当てた音声特徴データのラベル。しきい値を超えた場合は <code>Unknown_NN</code></td></tr>
+  <tr><td><code>matched_score</code></td><td>そのコサイン距離（小さいほど似ている）</td></tr>
+  <tr><td><code>second_label</code></td><td>2番目に近かった音声特徴データのラベル</td></tr>
+  <tr><td><code>second_score</code></td><td>その距離</td></tr>
+  <tr><td><code>margin</code></td><td><code>second_score - matched_score</code>。差が小さいほど判断があやしい</td></tr>
+  <tr><td><code>is_unknown</code></td><td>しきい値を超えて <code>Unknown</code> になったか（<code>yes</code> / <code>no</code>）</td></tr>
+</table>
+
+<p>
+これらは照合時に <code>ClusterAssignments</code> が既に持っている
+（<code>speaker_mapping</code> / <code>distance_mapping</code> / <code>candidate_distance_mapping</code>）。
+<strong>計算をやり直さず、持っている値を書き出すだけ</strong>にする。
+</p>
+
+<h3>2-2. <code>logs/speaker_distances.csv</code> — クラスタ × 登録話者すべての距離</h3>
+
+<p>
+1行 = 1クラスタ、列 = 登録話者。しきい値を決め直すときに使う。
+登録話者が居ない場合は空ファイル（ヘッダのみ）。
+</p>
+
+<pre><code>cluster_label,ヴェルドラ,スライム,大賢者,田村
+SPEAKER_00,0.188,0.274,0.301,0.355
+SPEAKER_01,0.262,0.205,0.288,0.333</code></pre>
+
+<h3>2-3. <code>logs/subtitle_matching.csv</code> — 採用された対応ペア（1行 = 1ペア）</h3>
+
+<table>
+  <tr><th>列</th><th>内容</th></tr>
+  <tr><td><code>similarity</code></td><td>文埋め込みの類似度（大きいほど似ている）</td></tr>
+  <tr><td><code>script_text</code></td><td>台本（または書き起こし）側の本文</td></tr>
+  <tr><td><code>stt_text</code></td><td>音声認識側の本文</td></tr>
+  <tr><td><code>stt_start</code> / <code>stt_end</code></td><td>音声認識側の時刻</td></tr>
+  <tr><td><code>script_ngram_n</code></td><td>まとめた N-gram の長さ（1〜3）</td></tr>
+</table>
+
+<h3>2-4. <code>logs/stage_durations.csv</code> — 工程ごとの所要時間</h3>
+
+<pre><code>stage,seconds,status
+前処理,12.4,done
+話者分離,41.8,done
+話者照合,9.1,done
+文字起こし,38.9,done
+出力,0.3,done</code></pre>
+
+<p>
+途中で失敗した場合、その工程は <code>status=error</code>、以降の工程は行を出さない。
+</p>
+
+<h2>3. WebUI の進捗表示</h2>
+
+<p>
+いまの <code>transcription_progress.html</code> は固定文のバナー1枚。これを、
+<strong>終わった工程に ✓、いまの工程に ●</strong> を付けたリストに変える。
+ポーリングの仕組み（htmx の <code>hx-trigger</code> で自分を置き換える）は変えない。
+</p>
+
+<pre><code>✓ 前処理（WAV変換）
+✓ 話者分離
+✓ 話者照合
+● 文字起こし中です
+  出力</code></pre>
+
+<p>
+所要時間は画面に出さない（ログで見る）。
+</p>
+
+<h2>4. 設計</h2>
+
+<h3>4-1. 工程の記録（新規 <code>src/common/stage_tracker.py</code>）</h3>
+
+<pre><code>class StageTracker:
+    """工程の開始・完了を記録する。
+
+    - with tracker.stage("話者分離"): で囲むと、開始時に通知し、
+      抜けるときに所要時間を記録する（例外時は status=error）。
+    - on_change に渡した関数へ、工程リストを渡して通知する
+      （Web はこれでジョブへ書き、画面に出す）。
+    - rows() で stage_durations.csv 用の行を返す。
+    """</code></pre>
+
+<p>
+工程名は <code>src/diarization/processor.py</code> 側に定数で持つ
+（画面・CSV の両方で同じ名前を使う）。
+<code>AudioProcessor</code> に <code>stage_tracker</code> を渡せるようにし、
+渡されなければ何もしない（CLI・テストはそのまま動く）。
+</p>
+
+<h3>4-2. ログの書き出し（1機能1ファイル）</h3>
+
+<table>
+  <tr><th>新規ファイル</th><th>役割</th></tr>
+  <tr><td><code>src/diarization/verification_log.py</code></td>
+      <td><code>ClusterAssignments</code> → 2-1 と 2-2 の CSV</td></tr>
+  <tr><td><code>src/subtitle/matching_log.py</code></td>
+      <td><code>matched_pairs</code> → 2-3 の CSV</td></tr>
+  <tr><td><code>src/common/stage_tracker.py</code></td>
+      <td>工程の記録と 2-4 の行</td></tr>
+</table>
+
+<p>
+置き場とファイル名は <code>src/config.py</code> に定数で置く
+（<code>LOGS_DIR</code> と各ファイル名）。環境変数
+<code>PIPELINE_LOGS_DIR</code> で差し替えられるようにする（Spark と Mac で分けたいとき用）。
+CSV 書き出しは既存の <code>src/common/csv_io.write_rows</code> を使う。
+</p>
+
+<h3>4-3. 呼び出し側</h3>
+
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/diarization/processor.py</code></td>
+      <td>各工程を <code>with tracker.stage(...)</code> で囲む。照合の直後に 2-1・2-2 を書く</td></tr>
+  <tr><td><code>src/web/routes/transcription.py</code></td>
+      <td><code>StageTracker</code> を作って <code>AudioProcessor</code> へ渡し、
+          通知のたびに <code>jobs.update_job(job_id, stages=...)</code>。終了時に 2-4 を書く</td></tr>
+  <tr><td><code>templates/partials/transcription_progress.html</code></td>
+      <td>工程リストの表示に変更（ポーリングの仕組みは変えない）</td></tr>
+  <tr><td><code>src/matching.py</code></td>
+      <td><code>run_matching</code> の中で、対応表 CSV を書いた直後に 2-3 を書く</td></tr>
+  <tr><td><code>.gitignore</code></td><td><code>logs/</code> を追加</td></tr>
+</table>
+
+<h2>5. やらないこと</h2>
+
+<ul>
+  <li>画面へのログ表示は増やさない（<code>docs/specs/archive/2026-11-24_文字起こし中の画面からログ表示を外す.html</code> で外した判断を戻さない）。</li>
+  <li>マッチングの候補全部（台本N-gram × 上位10件）は出さない。採用ペアだけにする。</li>
+  <li>進捗の割合（％）やプログレスバーは作らない。工程の区切りだけ出す。</li>
+  <li>話者照合・マッチングのアルゴリズムは変えない。<strong>いまある値を書き出すだけ。</strong></li>
+</ul>
+
+<h2>6. 注意点</h2>
+
+<table>
+  <tr><th>こと</th><th>どうなるか</th></tr>
+  <tr><td>Spark で Web アプリを動かす場合</td>
+      <td><code>logs/</code> は <strong>Spark 側のリポジトリ直下</strong>にできる。
+          Mac で見るには <code>scp</code> か <code>ssh spark 'cat ...'</code>。</td></tr>
+  <tr><td>毎回上書き</td>
+      <td>同時に2件走らせると混ざる。<strong>1件ずつ流す前提</strong>にする（いまの運用と同じ）。</td></tr>
+  <tr><td>マッチングは別プロセス</td>
+      <td>窓口3 は別プロセスで走るので、ログもそのプロセスが書く。
+          工程の進捗（Step 1 の画面）とは別系統。</td></tr>
+  <tr><td>話者が未登録（DB なし）の場合</td>
+      <td>照合そのものを行わないので、2-1 は <code>Unknown</code> 行だけ、2-2 はヘッダのみになる。</td></tr>
+</table>
+
+<h2>7. ToDo</h2>
+
+<div class="banner note">
+  <h3>進め方</h3>
+  <p>TDD（Red → Green）。失敗するテストを先に書き、落ちることを出力で示してから実装する。削除は行わない。</p>
+</div>
+
+<div class="phase">
+  <h3>Phase 1: 置き場の定数とログ書き出し（画面に触らない部分）</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>1-1</td><td><code>src/config.py</code> に <code>LOGS_DIR</code> と各ファイル名、<code>.gitignore</code> に <code>logs/</code></td><td><span class="status done">完了</span></td></tr>
+    <tr><td>1-2</td><td><code>tests/test_verification_log.py</code> を書いて失敗を確認（正常系／登録話者1人だけ／Unknown／候補なし）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>1-3</td><td><code>src/diarization/verification_log.py</code> を実装</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>1-4</td><td><code>tests/test_matching_log.py</code> を書いて失敗を確認（正常系／0件／時刻なし）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>1-5</td><td><code>src/subtitle/matching_log.py</code> を実装</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 2: 工程の記録</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>2-1</td><td><code>tests/test_stage_tracker.py</code> を書いて失敗を確認（順番・所要時間・例外時 <code>error</code>・通知の回数）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2-2</td><td><code>src/common/stage_tracker.py</code> を実装</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2-3</td><td><code>processor.py</code> の各工程を囲み、照合直後に 2-1・2-2 の CSV を書く</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 3: 画面の進捗表示</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>3-1</td><td><code>tests/test_web_transcription.py</code> に進捗表示のテストを追加して失敗を確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3-2</td><td>Web ルートで <code>StageTracker</code> を渡し、ジョブへ工程を書く</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3-3</td><td><code>transcription_progress.html</code> を工程リスト表示に変更</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3-4</td><td>ジョブ終了時に <code>stage_durations.csv</code> を書く</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 4: マッチング側のログ</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>4-1</td><td><code>run_matching</code> から 2-3 の CSV を書く（テスト追加）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 5: 検証</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>5-1</td><td><code>pytest</code> 全件と <code>ruff</code> を通し、出力を提示</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5-2</td><td>Mac で Step 1 を1本流し、画面の工程表示と 4つの CSV を確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5-3</td><td>README に <code>logs/</code> の内容と置き場を追記</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5-4</td><td><span class="status hold">本人作業</span> Spark 実機で確認（進捗表示とログ）。終わったらこの仕様書を archive へ</td><td><span class="status todo">未着手</span></td></tr>
+  </table>
+</div>
+
+<footer class="page">
+  仕様書: 2026-12-08 作成 ／ audio-diarization-transcript
+</footer>
+
+</div>
+</body>
+</html>

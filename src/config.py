@@ -26,6 +26,26 @@ TEMPLATES_DIR = PROJECT_ROOT / "templates"
 #: CSS などの静的ファイルの置き場（Web UI が /static として配信する）
 STATIC_DIR = PROJECT_ROOT / "static"
 
+#: パイプラインのログ CSV の置き場（環境変数 PIPELINE_LOGS_DIR で上書き可）。
+#: 画面には出さない数値（照合スコア・マッチングスコア・工程の所要時間）を
+#: ここへ毎回上書きで書く。
+DEFAULT_LOGS_DIR = PROJECT_ROOT / "logs"
+
+#: :data:`DEFAULT_LOGS_DIR` を差し替える環境変数の名前。
+LOGS_DIR_ENV = "PIPELINE_LOGS_DIR"
+
+#: 話者照合の結果（1行 = 1クラスタ）
+SPEAKER_MATCHING_LOG_NAME = "speaker_matching.csv"
+
+#: クラスタ × 登録話者すべてのコサイン距離
+SPEAKER_DISTANCES_LOG_NAME = "speaker_distances.csv"
+
+#: 字幕マッチングで採用された対応ペア
+SUBTITLE_MATCHING_LOG_NAME = "subtitle_matching.csv"
+
+#: 工程ごとの所要時間
+STAGE_DURATIONS_LOG_NAME = "stage_durations.csv"
+
 #: 声紋データベースの既定ルート（環境変数 VOICE_DB_ROOT で上書き可）
 DEFAULT_VOICE_DB_ROOT = PROJECT_ROOT / "voice_databases"
 
