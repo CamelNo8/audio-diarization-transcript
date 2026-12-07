@@ -39,11 +39,16 @@ err() { printf '\033[1;31m[spark-up]\033[0m %s\n' "$*" >&2; }
 # bash -ic（インタラクティブ）で ~/.bashrc を読み込み、ユーザー定義の ntut 関数を有効化する。
 # ~/.bashrc の非対話 early-return ガードで ntut が見つからない場合は、下のフォールバック行
 # （プロキシURLを直接 export）に切り替えてください（memory: NTUT gw）。
+#
+# 応答確認に curl -f を使わないこと。APP_API_KEY を設定していると未ログインの
+# / は 401 を返し、-f はそれを失敗として扱うため、既に動いているサーバーを
+# 「居ない」と判断して app.py を二重起動してしまう。-f 無しなら HTTP の応答が
+# 返っただけで成功になるので、401 でも「起動済み」と正しく分かる。
 REMOTE_CMD="cd ${REMOTE_REPO} && ntut && export HF_HUB_OFFLINE=0 && \
-(curl -fsS http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 \
+(curl -sS --max-time 5 http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 \
   || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
 # --- フォールバック（ntut が使えない場合はこの行を上の ntut 行と差し替え）---
-# REMOTE_CMD="cd ${REMOTE_REPO} && export https_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 http_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 no_proxy=localhost,127.0.0.1 HF_HUB_OFFLINE=0 && (curl -fsS http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
+# REMOTE_CMD="cd ${REMOTE_REPO} && export https_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 http_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 no_proxy=localhost,127.0.0.1 HF_HUB_OFFLINE=0 && (curl -sS --max-time 5 http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
 
 say "Spark(${SPARK}) で app.py を起動中…（初回はパスワードを入力）"
 if ! ssh "${SSH_OPTS[@]}" -tt "$SPARK" "bash -ic '${REMOTE_CMD}'"; then
@@ -69,8 +74,10 @@ fi
 # ------------------------------------------------------------------
 URL="http://127.0.0.1:${LOCAL_PORT}/"   # 必ず http://（https 自動昇格だと接続拒否になる）
 say "サーバー応答待ち… (${URL})"
+# ここも -f を使わない。401（アクセスキー待ち）はサーバーが応答している証拠で、
+# 失敗ではない。-f だと準備完了をいつまでも検出できず30秒後にエラーになる。
 for i in $(seq 1 30); do
-  if curl -fsS "$URL" >/dev/null 2>&1; then
+  if curl -sS --max-time 5 "$URL" >/dev/null 2>&1; then
     say "起動完了。ブラウザを開きます: ${URL}"
     open "$URL"
     say "終了するには: ./spark-down.sh （Spark の app.py も止めるなら --stop-server）"
