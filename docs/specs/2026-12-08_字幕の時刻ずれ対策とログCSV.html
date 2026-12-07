@@ -150,13 +150,22 @@ whisper.cpp   : 60.00 ───────────────────�
 <code>.txt</code> をアップロードしたとき（台本CSVへ自動変換したとき）だけ落とす指定になります。
 CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmatched-stt</code> を付けます。
 </p>
-<div class="banner note">
-  <h3>長さ0の字幕（4件）について</h3>
-  <p>
-  <code>Unmatched_STT</code> が時間を占めていたことが原因なので、<strong>落とす指定のときだけ直ります</strong>。
-  台本CSV（残す指定）では長さ0の字幕が残ります。こちらは別途対応が必要です。
-  </p>
-</div>
+<h3>長さ0の字幕（4件）</h3>
+<p>
+前後のマッチ行が隙間なく並んでいる所に未使用の台詞が挟まると、等分する空きが 0 になるのが原因。
+<code>Unmatched_STT</code> を落とす指定なら空きができて直るが、台本CSV（残す指定）では残ってしまう。
+そこで<strong>どちらの指定でも直るように、直前の字幕の終わりを早めて時間を借りる</strong>ことにした。
+</p>
+<ul>
+  <li>最低の表示時間は <code>0.5秒</code>（<code>MIN_SUBTITLE_SEC</code>）</li>
+  <li>借りられるのは直前の行の長さの<strong>半分まで</strong>（<code>SUBTITLE_BORROW_RATIO</code>）。実際に話している行が読めなくなるのを防ぐ</li>
+  <li>直前の行の終了を早めるので、<strong>字幕は重ならない</strong></li>
+  <li>直前の行が無い（先頭）などで借りられない場合は、長さ0のまま警告をログに出す</li>
+</ul>
+<p>
+直前の行を選ぶのは、その台詞は既に話し終えているため、表示を少し早く切り上げるのが一番害が小さいから。
+実機で長さ0だった <code>00:04:36,640</code> 付近の2件が、0.5秒ずつ表示されるようになった。
+</p>
 
 <h2>4. 分離ラベル付きのログCSVを出す</h2>
 <p>
@@ -186,7 +195,8 @@ CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmat
   <tr><td><code>src/subtitle/report.py</code></td><td>3章。<code>keep_unmatched_stt</code> で <code>Unmatched_STT</code> を作るかを切り替える</td></tr>
   <tr><td><code>src/matching.py</code></td><td>3章。<code>run_matching</code> の引数と CLI フラグ <code>--drop-unmatched-stt</code></td></tr>
   <tr><td><code>src/web/routes/matching.py</code></td><td>3章。<code>.txt</code> を変換したときだけフラグを渡す</td></tr>
-  <tr><td><code>src/config.py</code></td><td>ファイル名と最小長（0.3秒）の定数を追加</td></tr>
+  <tr><td><code>src/config.py</code></td><td>ファイル名・詰めの最小長（0.3秒）・字幕の最低表示時間（0.5秒）・借りる割合の定数を追加</td></tr>
+  <tr><td><code>spark-serve.sh</code> / <code>spark-up.sh</code></td><td>応答確認の <code>curl -f</code> が 401 を失敗と誤判定していたのを直す（二重起動・起動待ちの不具合）</td></tr>
   <tr><td><code>README.md</code></td><td>ログCSVの一覧と対応表の説明を更新</td></tr>
 </table>
 
@@ -217,6 +227,8 @@ CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmat
     <tr><td>4</td><td>失敗するテストを書く（既定では残る／落とす指定では入らない／どちらでも書き起こしは全部残る／落とす指定で長さ0が消える）</td><td><span class="status done">完了</span></td></tr>
     <tr><td>5</td><td><code>report.py</code> を直してテストを通す</td><td><span class="status done">完了</span></td></tr>
     <tr><td>5b</td><td>入力の種類を CLI・Web から渡す（フラグの受け渡しのテストも書く）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5c</td><td>長さ0の字幕を直す（直前の字幕から時間を借りる）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5d</td><td><code>spark-serve.sh</code> / <code>spark-up.sh</code> の 401 誤判定を直す</td><td><span class="status done">完了</span></td></tr>
   </table>
 </div>
 <div class="phase">
@@ -241,8 +253,8 @@ CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmat
 <h2>7. 実装の結果（2026-12-08）</h2>
 <table>
   <tr><th>項目</th><th>結果</th></tr>
-  <tr><td>新しいテスト</td><td>36件追加（<code>test_segment_timing.py</code> 18件・<code>test_diarization_transcript_log.py</code> 8件・<code>test_matching_cli.py</code> 5件・対応表の切り替え4件・プロセッサ統合1件）</td></tr>
-  <tr><td>テスト全体</td><td>616件 すべて成功</td></tr>
+  <tr><td>新しいテスト</td><td>42件追加（<code>test_segment_timing.py</code> 18件・<code>test_diarization_transcript_log.py</code> 8件・<code>test_matching_cli.py</code> 5件・対応表の切り替え4件・プロセッサ統合1件）</td></tr>
+  <tr><td>テスト全体</td><td>622件 すべて成功</td></tr>
   <tr><td>ruff</td><td><code>check</code> / <code>format</code> ともに通過</td></tr>
   <tr><td>既存テストの期待値変更</td><td>なし。既定の振る舞い（アドリブを残す）は変えていないため、<code>test_subtitle_export.py</code> の既存の期待値はそのまま通る</td></tr>
   <tr><td>既存テストの直し</td><td><code>test_web_matching.py</code> のプロセス差し替えが「最後の引数＝出力パス」を前提にしていたため、フラグを除いてパスを取るよう直した</td></tr>

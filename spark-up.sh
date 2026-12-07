@@ -40,15 +40,20 @@ err() { printf '\033[1;31m[spark-up]\033[0m %s\n' "$*" >&2; }
 # ~/.bashrc の非対話 early-return ガードで ntut が見つからない場合は、下のフォールバック行
 # （プロキシURLを直接 export）に切り替えてください（memory: NTUT gw）。
 #
-# 応答確認に curl -f を使わないこと。APP_API_KEY を設定していると未ログインの
-# / は 401 を返し、-f はそれを失敗として扱うため、既に動いているサーバーを
-# 「居ない」と判断して app.py を二重起動してしまう。-f 無しなら HTTP の応答が
-# 返っただけで成功になるので、401 でも「起動済み」と正しく分かる。
+# 既に動いているサーバーを見落とすと app.py が2つ起動してしまうので、
+# 応答確認では次の2点に気をつける。
+#
+# 1. curl -f を使わない … APP_API_KEY を設定していると未ログインの / は 401 を
+#    返し、-f はそれを失敗として扱う。-f 無しなら応答が返っただけで成功になる。
+# 2. http と https の両方を試す … このスクリプトは TLS 無しで app.py を起動するが、
+#    spark-serve.sh（トンネル無し運用）で起動済みの場合は同じポートが HTTPS に
+#    なっている。片方しか見ないと、動いているのに二重起動してしまう。
 REMOTE_CMD="cd ${REMOTE_REPO} && ntut && export HF_HUB_OFFLINE=0 && \
 (curl -sS --max-time 5 http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 \
+  || curl -sSk --max-time 5 https://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 \
   || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
 # --- フォールバック（ntut が使えない場合はこの行を上の ntut 行と差し替え）---
-# REMOTE_CMD="cd ${REMOTE_REPO} && export https_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 http_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 no_proxy=localhost,127.0.0.1 HF_HUB_OFFLINE=0 && (curl -sS --max-time 5 http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
+# REMOTE_CMD="cd ${REMOTE_REPO} && export https_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 http_proxy=http://gw.a.tsukuba-tech.ac.jp:8080 no_proxy=localhost,127.0.0.1 HF_HUB_OFFLINE=0 && (curl -sS --max-time 5 http://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 || curl -sSk --max-time 5 https://127.0.0.1:${REMOTE_PORT}/ >/dev/null 2>&1 || nohup .venv/bin/python app.py >/tmp/app.log 2>&1 &); sleep 1"
 
 say "Spark(${SPARK}) で app.py を起動中…（初回はパスワードを入力）"
 if ! ssh "${SSH_OPTS[@]}" -tt "$SPARK" "bash -ic '${REMOTE_CMD}'"; then

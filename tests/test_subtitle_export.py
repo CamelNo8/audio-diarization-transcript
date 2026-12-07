@@ -18,6 +18,8 @@ from src.subtitle_gen import (
     load_subtitle_data,
     write_srt_file,
 )
+from src.common.timecode import time_str_to_seconds
+from src.config import MIN_SUBTITLE_SEC
 from src.subtitle.report import export_results_to_csv
 
 #: 対応表CSVの列。順序も含めて後段（字幕生成・Web UI）が依存する。
@@ -654,3 +656,174 @@ class Test未使用台本の時刻が空きを得る:
         ]
         assert 未使用台本[0]["start_time"] == "00:00:02,000"
         assert 未使用台本[0]["end_time"] == "00:00:08,000"
+
+
+class Test空きが無い未使用台本の最低表示時間:
+    """前のマッチ行の終わりから時間を借り、長さ0の字幕を作らない。
+
+    実機の15分素材で `276.640 --> 276.640` のような長さ0の字幕が4件出ていた。
+    マッチ行が隙間なく並んでいる所に未使用台本が挟まると、等分する空きが
+    無くなるため。
+    """
+
+    def _素材(self, 台本の台詞: list[str]):
+        台本 = [{"id": 0, "speaker": "太郎", "dialogue": "おはよう"}]
+        台本 += [
+            {"id": i + 1, "speaker": "花子", "dialogue": 台詞}
+            for i, 台詞 in enumerate(台本の台詞)
+        ]
+        台本.append({"id": len(台本), "speaker": "太郎", "dialogue": "いい天気だね"})
+        最後 = 台本[-1]["id"]
+        # 2つのマッチ行が隙間なく並ぶ（1.0〜5.0 と 5.0〜6.0）
+        音声認識 = [
+            {
+                "id": 0,
+                "start": "00:00:01,000",
+                "end": "00:00:05,000",
+                "text": "おはよう",
+                "stt_speaker": "SPEAKER_00",
+            },
+            {
+                "id": 1,
+                "start": "00:00:05,000",
+                "end": "00:00:06,000",
+                "text": "いい天気だね",
+                "stt_speaker": "SPEAKER_00",
+            },
+        ]
+        マッチ = [
+            {
+                "script_ng": {
+                    "id": 0,
+                    "text": "おはよう",
+                    "original_ids": [0],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {"id": 0, "text": "おはよう", "original_ids": [0], "n": 1},
+                "similarity": 0.95,
+            },
+            {
+                "script_ng": {
+                    "id": 最後,
+                    "text": "いい天気だね",
+                    "original_ids": [最後],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {
+                    "id": 1,
+                    "text": "いい天気だね",
+                    "original_ids": [1],
+                    "n": 1,
+                },
+                "similarity": 0.90,
+            },
+        ]
+        return 台本, 音声認識, マッチ, 最後
+
+    def _書き出す(self, tmp_path, 台本の台詞: list[str]) -> list[dict[str, str]]:
+        台本, 音声認識, マッチ, 最後 = self._素材(台本の台詞)
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            マッチ,
+            {0, 最後},
+            {0, 1},
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
+
+        return _対応表を読む(出力先)
+
+    def test_空きが無くても長さ0にならない(self, tmp_path):
+        行 = self._書き出す(tmp_path, ["声にならない台詞"])
+
+        未使用台本 = [r for r in 行 if r["type"] == "Unmatched_Script"][0]
+        長さ = time_str_to_seconds(未使用台本["end_time"]) - time_str_to_seconds(
+            未使用台本["start_time"]
+        )
+        assert 長さ >= MIN_SUBTITLE_SEC
+
+    def test_借りた分だけ前の行の終わりが早まる(self, tmp_path):
+        行 = self._書き出す(tmp_path, ["声にならない台詞"])
+
+        前の行 = [r for r in 行 if r["type"] == "Matched"][0]
+        未使用台本 = [r for r in 行 if r["type"] == "Unmatched_Script"][0]
+
+        assert 前の行["end_time"] == 未使用台本["start_time"], (
+            "字幕が重なってはいけない"
+        )
+        assert time_str_to_seconds(前の行["end_time"]) < 5.0, "前の行から借りていない"
+
+    def test_前の行を食いつぶさない(self, tmp_path):
+        # 10件ぶん必要でも、前の行（1.0〜5.0の4秒）の半分までしか借りない
+        行 = self._書き出す(tmp_path, [f"台詞{i}" for i in range(10)])
+
+        前の行 = [r for r in 行 if r["type"] == "Matched"][0]
+        前の行の長さ = time_str_to_seconds(前の行["end_time"]) - time_str_to_seconds(
+            前の行["start_time"]
+        )
+        assert 前の行の長さ >= 2.0, "前の行が半分より短くなっている"
+
+    def test_並び順と時系列は崩れない(self, tmp_path):
+        行 = self._書き出す(tmp_path, ["台詞A", "台詞B"])
+
+        時刻 = [
+            (time_str_to_seconds(r["start_time"]), time_str_to_seconds(r["end_time"]))
+            for r in 行
+        ]
+        for (開始, 終了), (次の開始, _) in zip(時刻, 時刻[1:]):
+            assert 開始 <= 終了
+            assert 終了 <= 次の開始, "字幕が重なっている"
+
+    def test_末尾の未使用台本も前の行から借りて表示される(self, tmp_path):
+        台本 = [
+            {"id": 0, "speaker": "太郎", "dialogue": "おはよう"},
+            {"id": 1, "speaker": "花子", "dialogue": "最後の台詞"},
+        ]
+        音声認識 = [
+            {
+                "id": 0,
+                "start": "00:00:01,000",
+                "end": "00:00:05,000",
+                "text": "おはよう",
+                "stt_speaker": "SPEAKER_00",
+            }
+        ]
+        マッチ = [
+            {
+                "script_ng": {
+                    "id": 0,
+                    "text": "おはよう",
+                    "original_ids": [0],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {"id": 0, "text": "おはよう", "original_ids": [0], "n": 1},
+                "similarity": 0.95,
+            }
+        ]
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(台本, 音声認識, マッチ, {0}, {0}, filename=str(出力先))
+
+        未使用台本 = [
+            r for r in _対応表を読む(出力先) if r["type"] == "Unmatched_Script"
+        ][0]
+        長さ = time_str_to_seconds(未使用台本["end_time"]) - time_str_to_seconds(
+            未使用台本["start_time"]
+        )
+        assert 長さ >= MIN_SUBTITLE_SEC
+
+    def test_直前に行が無ければ借りずに警告を出す(self, tmp_path, caplog):
+        台本 = [{"id": 0, "speaker": "太郎", "dialogue": "誰も話していない台詞"}]
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(台本, [], [], set(), set(), filename=str(出力先))
+
+        未使用台本 = _対応表を読む(出力先)[0]
+        assert 未使用台本["start_time"] == 未使用台本["end_time"]
+        assert "割り当てる時間がありません" in caplog.text

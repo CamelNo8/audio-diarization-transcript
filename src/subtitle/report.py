@@ -19,6 +19,7 @@ from typing import Any
 from src.common.csv_io import CSV_ENCODING
 from src.common.logging import get_logger
 from src.common.timecode import seconds_to_time_str, time_str_to_seconds
+from src.config import MIN_SUBTITLE_SEC, SUBTITLE_BORROW_RATIO
 
 logger = get_logger(__name__)
 
@@ -199,8 +200,60 @@ def _fill_unmatched_script_times(rows: list[dict]) -> None:
             continue
         block_end = _find_block_end(rows, i)
         prev_sec, next_sec = _surrounding_seconds(rows, i, block_end)
+        prev_sec = _borrow_from_previous(rows, i, block_end, prev_sec, next_sec)
         _assign_block_times(rows, i, block_end, prev_sec, next_sec)
         i = block_end + 1
+
+
+def _borrow_from_previous(
+    rows: list[dict],
+    block_start: int,
+    block_end: int,
+    prev_sec: float,
+    next_sec: float,
+) -> float:
+    """空きが足りないとき、直前の字幕の終わりを早めて時間を借りる。
+
+    前後のマッチ行が隙間なく並んでいると空きが 0 になり、長さ0の字幕が
+    できてしまう。直前の行の台詞は既に話し終えているので、その表示の
+    終わりを少し早めるのが一番害が小さい。
+
+    借りるのは直前の行の長さの :data:`~src.config.SUBTITLE_BORROW_RATIO` まで。
+    借りても足りない場合は、借りられるだけ借りる。
+
+    Returns:
+        ブロックの開始に使う秒数（借りた分だけ ``prev_sec`` より早い）。
+    """
+    block_size = block_end - block_start + 1
+    shortage_sec = block_size * MIN_SUBTITLE_SEC - (next_sec - prev_sec)
+    if shortage_sec <= 0:
+        return prev_sec
+
+    borrowed_sec = min(shortage_sec, _borrowable_seconds(rows, block_start, prev_sec))
+    if borrowed_sec <= 0:
+        logger.warning(
+            f"未使用台詞 {block_size} 件に割り当てる時間がありません"
+            f"（{seconds_to_time_str(prev_sec)} 付近）。長さの短い字幕になります。"
+        )
+        return prev_sec
+
+    new_prev_sec = prev_sec - borrowed_sec
+    rows[block_start - 1]["end_time"] = seconds_to_time_str(new_prev_sec)
+    return new_prev_sec
+
+
+def _borrowable_seconds(rows: list[dict], block_start: int, prev_sec: float) -> float:
+    """直前の字幕から借りられる秒数を返す。借りられないときは 0。
+
+    直前の行が無い、または時刻を持たない場合は借りられない。
+    """
+    if block_start == 0:
+        return 0.0
+    previous = rows[block_start - 1]
+    if not previous.get("start_time") or not previous.get("end_time"):
+        return 0.0
+    previous_start_sec = time_str_to_seconds(previous["start_time"])
+    return (prev_sec - previous_start_sec) * SUBTITLE_BORROW_RATIO
 
 
 def _find_block_end(rows: list[dict], block_start: int) -> int:
