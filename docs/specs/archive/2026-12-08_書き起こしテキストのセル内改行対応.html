@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 書き起こしテキストのセル内改行に対応する</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>仕様書: 書き起こしテキストのセル内改行に対応する</h1>
+  <p class="meta">作成 2026-12-08 ／ 状態: <span class="status done">完了</span></p>
+</header>
+
+<h2>1. 何を直すか（一言で）</h2>
+
+<div class="banner info">
+<p>正解字幕CSVの字幕列を Excel から <code>.txt</code> に書き出すと、<strong>セル内改行のある字幕は <code>&quot;…&quot;</code> で囲まれて2行になる</strong>。
+いまのプログラムはそれを <strong>2つの別の台詞</strong>として読み、しかも <code>&quot;</code> を本文に残してしまう。
+そのため利用者が毎回手作業で1行に直している。<strong>この手直しを不要にする。</strong></p>
+</div>
+
+<h2>2. 入力ファイルの実測（2026-12-08・Book1.txt）</h2>
+
+<p>Excel から <strong>UTF-8</strong> で書き出した実物を調べた結果。推測ではなく実測値。</p>
+
+<table>
+  <tr><th>項目</th><th>実測</th><th>意味</th></tr>
+  <tr><td>文字コード</td><td>UTF-8（BOM なし）</td><td class="verdict-ok">いまのプログラムのまま読める</td></tr>
+  <tr><td>レコード区切り</td><td>CRLF（277個）</td><td>字幕と字幕の区切り</td></tr>
+  <tr><td>セル内改行</td><td>LF（72個）</td><td>1つの字幕の中の折り返し</td></tr>
+  <tr><td>引用符</td><td>144個（= 72組）</td><td>折り返しのある字幕だけが囲まれている</td></tr>
+  <tr><td>タブ</td><td>0個</td><td>1列だけなので区切り文字は現れない</td></tr>
+  <tr><td>半角カンマ</td><td>0個</td><td>いまの素材には無い。ただし下の 4-2 の対策は入れる</td></tr>
+  <tr><td>レコード数</td><td>278件</td><td>正解字幕CSVの行数と一致</td></tr>
+</table>
+
+<div class="banner note">
+<h3>UTF-16 は対象外にする</h3>
+<p>Excel の「Unicode テキスト (.txt)」で書き出すと <strong>UTF-16 LE</strong> になり、
+いまのプログラム（<code>utf-8-sig</code> 固定）では読み込みでエラーになる。
+しかし <strong>UTF-8 で書き出せばそのまま読める</strong>ことが確認できたので、
+文字コードの自動判別は作らない（必要のないものは作らない方針）。
+運用として<strong>書き出しは UTF-8 で行う</strong>。</p>
+</div>
+
+<h2>3. いまの変換結果（不具合）</h2>
+
+<pre><code>入力の .txt                        いまの変換結果
+平和だな                      →    1,,dialogue,,平和だな
+&quot;一応大手と言われる           →    2,,dialogue,,&quot;&quot;&quot;一応大手と言われる&quot;
+ゼネコンに入社し&quot;             →    3,,dialogue,,&quot;ゼネコンに入社し&quot;&quot;&quot;
+何不自由ない37歳              →    4,,dialogue,,何不自由ない37歳</code></pre>
+
+<p>原因は <code>src/matching.py</code> の <code>script_csv_from_text</code> が
+<code>text.splitlines()</code> で<strong>物理行ごと</strong>に処理していること。
+2つの台詞に分かれるだけでなく、<strong>引用符が字幕の本文として表示されてしまう</strong>。</p>
+
+<h2>4. 直し方</h2>
+
+<h3>4-1. CSV の引用規則で読む</h3>
+<p><code>&quot;…&quot;</code> は CSV の引用そのものなので、標準の <code>csv.reader</code> に通せば
+<strong>複数行にまたがる値を1つにまとめ</strong>、<strong>外側の <code>&quot;</code> を外し、本文中の <code>&quot;&quot;</code> を <code>&quot;</code> に戻す</strong>。
+実際に Book1.txt を通して確認済み（278レコード・全て1列・改行を含むのは72件）。</p>
+
+<h3>4-2. 1レコードが複数に割れたら区切り文字で繋ぎ直す</h3>
+<div class="banner warn">
+<p>Excel の書き出しは<strong>タブ区切り</strong>なので、本文中の半角カンマは引用されない。
+そのまま <code>csv.reader</code>（カンマ区切り）に通すと <code>あ,い</code> が2つに割れる。
+<strong>1レコードが2つ以上になったらカンマで繋ぎ直す</strong>ことで元の文字列に戻す。
+入力は1列だけという前提なので、これで情報は失われない。</p>
+</div>
+
+<h3>4-3. レコード内の改行を <code>\n</code> に正規化</h3>
+<p>引用符の中の <code>\r\n</code> はそのまま残るため（確認済み）、<code>\r\n</code> と <code>\r</code> を <code>\n</code> に直す。
+手直し済みのファイルには行末が <code>\r\r\n</code> になっている箇所があり（編集の副作用）、これもここで吸収する。
+各行の前後の空白は落とし、空行だけになった行は捨てる。</p>
+
+<h3>4-4. 話者・シーンの判定は1行目だけに適用</h3>
+<p><code>話者:本文</code> や <code>#</code>、<code>（…）</code> の判定を複数行の文字列にそのまま当てると、
+正規表現が改行をまたいで誤判定する。<strong>1行目だけで振り分け、2行目以降は本文の後ろに繋ぐ。</strong></p>
+
+<h3>4-5. 安全弁：引用符が壊れた入力の検知</h3>
+<div class="banner warn">
+<p>引用符の対応が崩れた <code>.txt</code> を渡すと、CSV パーサは閉じ引用符を探し続け、
+<strong>以降が全部1つの台詞に吸い込まれる</strong>。壊れ方が派手なのですぐ気づけるが、
+<strong>1つの台詞の改行が <code>MAX_SCRIPT_LINE_BREAKS</code> を超えたら警告を出す</strong>（処理は続ける）。
+実測のセル内改行は最大1個なので、上限は 4 とする。</p>
+</div>
+
+<h2>5. 直したあとの期待結果</h2>
+
+<pre><code>入力の .txt                        直したあとの変換結果
+平和だな                      →    1,,dialogue,,平和だな
+&quot;一応大手と言われる           →    2,,dialogue,,&quot;一応大手と言われる
+ゼネコンに入社し&quot;                  ゼネコンに入社し&quot;
+何不自由ない37歳              →    3,,dialogue,,何不自由ない37歳</code></pre>
+
+<h2>6. 音声認識とのマッチングには影響しない（実証済み）</h2>
+
+<p>照合に使うテキストは <code>src/subtitle/ngram.py</code> の <code>normalize_text</code> が作る。
+この関数は<strong>改行を含む連続した空白を半角スペース1つにまとめる</strong>ので、
+2行のままでも手直しして1行にしたものと<strong>同じ文字列</strong>になる。</p>
+
+<p>Book1.txt（2行のまま）と <code>転スラ_書き起こしテキスト.txt</code>（手直し済み）で実際に比べた結果:</p>
+
+<pre><code>台詞の件数  新方式=278  現行=278
+照合用テキストが完全一致: True
+差があった台詞: 0件
+
+--- 例（11件目）---
+新方式の本文 : '一応大手と言われる\nゼネコンに入社し'
+照合用       : '一応大手と言われる ゼネコンに入社し'
+現行の照合用 : '一応大手と言われる ゼネコンに入社し'</code></pre>
+
+<div class="banner info">
+<p><strong>278件すべてで照合用テキストが一致した。</strong>
+したがってマッチングの結果は手直し版と<strong>完全に同じ</strong>になる。
+変わるのは最終的な字幕の見た目（1行 → 入力どおり2行）だけ。</p>
+</div>
+
+<h2>7. 下流は変更しない（すでに確認済み）</h2>
+
+<table>
+  <tr><th>工程</th><th>扱い</th></tr>
+  <tr><td>① 台本CSVの読み込み（<code>subtitle/loader.py</code>）</td><td><code>\n</code> をそのまま保持</td></tr>
+  <tr><td>② 照合用テキスト（<code>subtitle/ngram.py</code>）</td><td>正規化で半角スペースに変換（上の §6）</td></tr>
+  <tr><td>③ 対応表CSV</td><td><code>&quot;&quot;</code> で囲んで保存</td></tr>
+  <tr><td>④ 字幕SRT（<code>subtitle_gen.py</code>）</td><td>本文をそのまま書くので<strong>2行の字幕</strong>になる</td></tr>
+</table>
+
+<h2>8. 触るファイル</h2>
+
+<table>
+  <tr><th>ファイル</th><th>変更内容</th></tr>
+  <tr><td><code>src/matching.py</code></td><td><code>script_csv_from_text</code> を CSV 引用規則で読むように直す。レコードの整形は小さな関数に分ける</td></tr>
+  <tr><td><code>src/config.py</code></td><td><code>MAX_SCRIPT_LINE_BREAKS = 4</code> を追加</td></tr>
+  <tr><td><code>tests/test_format_conversion.py</code></td><td>既存の <code>script_csv_from_text</code> のテストに追記</td></tr>
+  <tr><td><code>README.md</code></td><td>書き起こしテキストの説明に「セル内改行に対応」「書き出しは UTF-8」を追記</td></tr>
+</table>
+
+<h2>9. ToDo</h2>
+
+<div class="phase">
+  <h3>Phase 1 — テストを先に書く（Red）</h3>
+  <table>
+    <tr><th>#</th><th>内容</th><th>状態</th></tr>
+    <tr><td>1</td><td>失敗するテストを書く（引用で囲まれた2行が1台詞になる／改行が本文に残る／<code>&quot;</code> が本文に残らない／<code>&quot;&quot;</code> が <code>&quot;</code> に戻る／話者名は1行目だけで判定／未引用のカンマが保たれる／<code>\r\r\n</code> でも崩れない／改行が多すぎる台詞で警告／空行は無視）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2</td><td>テストを実行して落ちることを確認し、出力を見せる</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 2 — 実装（Green）</h3>
+  <table>
+    <tr><th>#</th><th>内容</th><th>状態</th></tr>
+    <tr><td>3</td><td><code>config.py</code> に <code>MAX_SCRIPT_LINE_BREAKS</code> を追加</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4</td><td><code>script_csv_from_text</code> を書き換えてテストを通す</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 3 — 確認と記録</h3>
+  <table>
+    <tr><th>#</th><th>内容</th><th>状態</th></tr>
+    <tr><td>5</td><td>実物の <code>Book1.txt</code> を変換し、278件・引用符が本文に残らないことを確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>6</td><td>既存テスト全件と <code>ruff</code> を通す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7</td><td>README を更新</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<h2>11. 実装の結果（2026-12-08）</h2>
+
+<p>実物の <code>Book1.txt</code> を変換した結果:</p>
+
+<pre><code>台詞の件数            : 278  （正解字幕CSVは278件）
+改行を含む台詞        : 72 件
+本文に " が残った台詞 : 0 件
+id が 1..N の連番     : True
+
+--- 変換結果の例（9〜13件目）---
+  id=  9  contents='何ということもない普通の人生'
+  id= 10  contents='大学を出て'
+  id= 11  contents='一応大手と言われる\nゼネコンに入社し'
+  id= 12  contents='それなりに出世し\nそこそこの給料をもらい'
+  id= 13  contents='何不自由ない37歳'
+
+照合用テキストが手直し版と完全一致: True  （新=278件 / 現=278件）
+差があった台詞: 0件</code></pre>
+
+<p>台本CSVの読み込み（<code>loader.py</code>）を通した実経路で比べても、
+照合用テキストは手直し版と278件すべて一致した。<strong>マッチング結果は変わらない。</strong></p>
+
+<p>テスト: 新規10件を含む全 <strong>654件</strong> が通り、<code>ruff</code> も通過。</p>
+
+<div class="banner note">
+<h3>申告: 最初から通ってしまったテストが3件ある</h3>
+<p><code>引用の外の半角カンマは本文に残る</code> / <code>行末がCRCRLFでも空の台詞が増えない</code> /
+<code>改行が上限ちょうどなら警告にならない</code> の3件は、変更前の実装でも通っていた。
+いずれも<strong>新しく入れる処理（列の繋ぎ直し・改行の正規化・警告の境界）が壊れていないかを見る番人</strong>で、
+機能が存在しない時点では落とせない性質のもの。残りの7件は変更前に落ちることを確認済み。</p>
+</div>
+
+<h2>10. この仕様書の範囲外</h2>
+<ul>
+  <li>UTF-16 の自動判別 — UTF-8 で書き出せば足りるため作らない（§2 の注記）</li>
+  <li>字幕の折り返し位置を自動で決めること — 入力の改行をそのまま使う</li>
+  <li>台本CSV（<code>.csv</code>）側の読み込み — すでにセル内改行に対応している</li>
+  <li>Excel 以外の表計算ソフトの書き出し形式の網羅</li>
+</ul>
+
+<footer class="page">
+  <p>audio-diarization-transcript ／ 仕様書は作業中のみ <code>docs/specs/</code> に置き、全ToDo完了後に <code>archive/</code> へ移す。</p>
+</footer>
+
+</div>
+</body>
+</html>

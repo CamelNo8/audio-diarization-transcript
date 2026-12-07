@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 
 from src.matching import script_csv_from_text
 from src.transcription import rebuild_srt_from_csv
@@ -162,3 +163,84 @@ class Testテキストから台本CSVへの変換:
         assert _read_script_rows(result) == [
             ["id", "scene_id", "type", "speaker", "contents"]
         ]
+
+
+class Test書き起こしテキストのセル内改行:
+    """表計算ソフトの書き出しで ``"…"`` に囲まれた折り返しを1つの台詞として読む。
+
+    正解字幕の字幕列だけを ``.txt`` に書き出すと、セル内改行のある字幕は
+    CSV の引用規則で囲まれて物理的に2行になる。
+    """
+
+    def test_引用で囲まれた2行が1つの台詞になる(self):
+        text = '平和だな\r\n"一応大手と言われる\nゼネコンに入社し"\r\n何不自由ない37歳'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert [row[0] for row in rows] == ["1", "2", "3"]
+
+    def test_セル内の改行が本文に残る(self):
+        text = '"一応大手と言われる\nゼネコンに入社し"'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert rows[0][4] == "一応大手と言われる\nゼネコンに入社し"
+
+    def test_囲みの引用符は本文に残らない(self):
+        text = '"耐熱耐性獲得\n成功しました"'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert '"' not in rows[0][4]
+
+    def test_二重の引用符は1つに戻る(self):
+        text = '"かぎ ""引用"" あり"'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert rows[0][4] == 'かぎ "引用" あり'
+
+    def test_話者名は1行目だけで判定され2行目は本文に繋がる(self):
+        text = '"大賢者: 耐熱耐性獲得\n成功しました"'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert rows[0][3:] == ["大賢者", "耐熱耐性獲得\n成功しました"]
+
+    def test_引用の外の半角カンマは本文に残る(self):
+        # 表計算ソフトのタブ区切り書き出しでは本文の半角カンマが引用されない
+        rows = _read_script_rows(script_csv_from_text("あ,い".encode("utf-8")))[1:]
+
+        assert rows[0][4] == "あ,い"
+
+    def test_行末がCRCRLFでも空の台詞が増えない(self):
+        # 手作業で編集した .txt に現れる改行の崩れ
+        text = "一行目\r\r\n二行目\r\r\n"
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert [row[4] for row in rows] == ["一行目", "二行目"]
+
+    def test_セル内の各行の前後の空白は落ちる(self):
+        text = '"先輩！ \nん？"'
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert rows[0][4] == "先輩！\nん？"
+
+    def test_改行が多すぎる台詞は警告になる(self, caplog):
+        # 引用符の対応が崩れると以降が1つの台詞に吸い込まれるため気づけるようにする
+        text = '"1\n2\n3\n4\n5\n6"'
+
+        with caplog.at_level(logging.WARNING, logger="src.matching"):
+            script_csv_from_text(text.encode("utf-8"))
+
+        assert "改行" in caplog.text
+
+    def test_改行が上限ちょうどなら警告にならない(self, caplog):
+        text = '"1\n2\n3\n4\n5"'
+
+        with caplog.at_level(logging.WARNING, logger="src.matching"):
+            script_csv_from_text(text.encode("utf-8"))
+
+        assert caplog.text == ""

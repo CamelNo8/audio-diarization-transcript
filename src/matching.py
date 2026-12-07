@@ -25,7 +25,11 @@ from src.subtitle.embedding import (
     release_model_memory,
 )
 from src.common.logging import configure_logging, get_logger
-from src.config import NGRAM_MAX_N, SIMILAR_VECTOR_TOP_K
+from src.config import (
+    MAX_SCRIPT_LINE_BREAKS,
+    NGRAM_MAX_N,
+    SIMILAR_VECTOR_TOP_K,
+)
 from src.subtitle.alignment import (
     apply_wlis,
     create_candidate_pairs,
@@ -57,6 +61,14 @@ _SPEAKER_LINE_RE = re.compile(r"^\s*([^\s:：（(][^:：]{0,30}?)\s*[:：]\s*(.+
 
 #: 丸括弧だけで囲まれた行（ト書き・場面説明）。
 _SCENE_PAREN_RE = re.compile(r"^\s*[（(](.+)[)）]\s*$")
+
+#: 書き起こし .txt を CSV として読むときの区切り文字。
+#: 入力は1列だけの想定。表計算ソフトのタブ区切り書き出しでは本文中の
+#: 半角カンマが引用されず列が割れるため、この文字で繋ぎ直す。
+_SCRIPT_TEXT_DELIMITER = ","
+
+#: 警告メッセージに載せる台詞の先頭の文字数。
+_WARNING_EXCERPT_CHARS = 40
 
 
 def run_matching(
@@ -180,11 +192,14 @@ def _align(script_ngrams: list[dict], stt_ngrams: list[dict], distances, indices
 def script_csv_from_text(txt_bytes: bytes) -> bytes:
     """手動書き起こしのテキストを台本 CSV（id,scene_id,type,speaker,contents）にする。
 
-    各非空行を 1 行に変換する:
+    1 台詞を 1 行に変換する:
 
     - ``# <内容>`` または ``（...）`` ``(...)`` → type=scene, speaker=空
     - ``<話者>:<本文>`` / ``<話者>：<本文>`` → type=dialogue, speaker=話者
-    - それ以外 → type=dialogue, speaker=空, contents=行
+    - それ以外 → type=dialogue, speaker=空, contents=台詞
+
+    1 台詞の中の折り返し（セル内改行）は改行のまま残す。字幕 SRT は 1 つの
+    字幕の中の改行をそのまま扱えるため、入力どおりの行数で表示される。
 
     id は 1 から連番、scene_id は空欄。
 
@@ -194,18 +209,92 @@ def script_csv_from_text(txt_bytes: bytes) -> bytes:
     Returns:
         BOM 付き UTF-8 の CSV バイト列。
     """
-    text = txt_bytes.decode("utf-8-sig")
     buf = io.StringIO()
     writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
     writer.writerow(["id", "scene_id", "type", "speaker", "contents"])
-    idx = 1
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        writer.writerow([idx, *_classify_script_line(line)])
-        idx += 1
+    entries = _script_entries(txt_bytes.decode("utf-8-sig"))
+    for idx, entry in enumerate(entries, start=1):
+        writer.writerow([idx, *_classify_script_entry(entry)])
     return buf.getvalue().encode("utf-8-sig")
+
+
+def _script_entries(text: str) -> list[str]:
+    """書き起こしテキストを 1 台詞ずつの文字列に切り分ける。
+
+    物理行ごとではなく **CSV の引用規則** で読む。表計算ソフトの書き出しでは
+    セル内改行のある字幕が ``"…"`` で囲まれて複数行になるため、行ごとに読むと
+    1 つの字幕が複数の台詞に割れ、引用符が本文に残ってしまう。
+
+    Args:
+        text: 書き起こしテキストの全文。
+
+    Returns:
+        台詞の文字列のリスト（空の台詞は含まない）。
+    """
+    entries = []
+    for record in csv.reader(io.StringIO(text, newline="")):
+        entry = _join_record(record)
+        if not entry:
+            continue
+        _warn_if_too_many_line_breaks(entry)
+        entries.append(entry)
+    return entries
+
+
+def _join_record(record: list[str]) -> str:
+    """CSV の 1 レコードを 1 つの台詞の文字列に戻す。
+
+    割れた列を繋ぎ直し、改行を ``\n`` に揃え、各行の前後の空白と空行を落とす。
+
+    Args:
+        record: :class:`csv.reader` が返した 1 レコード。
+
+    Returns:
+        整形後の台詞。中身が空白だけなら空文字。
+    """
+    joined = _SCRIPT_TEXT_DELIMITER.join(record)
+    joined = joined.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [line.strip() for line in joined.split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+def _warn_if_too_many_line_breaks(entry: str) -> None:
+    """1 台詞の改行が多すぎる場合に警告する（処理は続ける）。
+
+    引用符の対応が崩れた入力では、閉じ引用符が見つからず以降が 1 つの台詞に
+    吸い込まれる。気づけるようにするための安全弁。
+
+    Args:
+        entry: 整形後の台詞。
+    """
+    line_breaks = entry.count("\n")
+    if line_breaks <= MAX_SCRIPT_LINE_BREAKS:
+        return
+    logger.warning(
+        f"1つの台詞に改行が {line_breaks} 個あります"
+        f"（上限 {MAX_SCRIPT_LINE_BREAKS}）。"
+        "引用符の対応が崩れていないか確認してください: "
+        f"{entry[:_WARNING_EXCERPT_CHARS]}..."
+    )
+
+
+def _classify_script_entry(entry: str) -> tuple[str, str, str, str]:
+    """台詞 1 件を ``(scene_id, type, speaker, contents)`` に振り分ける。
+
+    話者名・シーンの判定は **1 行目だけ** に当てる。複数行の文字列へそのまま
+    正規表現を当てると、改行をまたいで誤判定してしまうため。
+
+    Args:
+        entry: 整形後の台詞（複数行の場合がある）。
+
+    Returns:
+        ``(scene_id, type, speaker, contents)``。
+    """
+    first_line, _, rest = entry.partition("\n")
+    scene_id, entry_type, speaker, contents = _classify_script_line(first_line)
+    if rest:
+        contents = f"{contents}\n{rest}"
+    return scene_id, entry_type, speaker, contents
 
 
 def _classify_script_line(line: str) -> tuple[str, str, str, str]:
