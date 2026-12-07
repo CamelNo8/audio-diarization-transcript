@@ -168,23 +168,55 @@ stop_server() {
   kill "$pid" && say "停止しました (PID ${pid})"
 }
 
+# 応答した HTTP ステータスコードを返す。繋がらなければ 000。
+#
+# -f を使わないのが要点。APP_API_KEY を設定していると未ログインの `/` は
+# 401 を返すので、-f（HTTPエラーを失敗にする）だと「動いているのに
+# 応答しません」と出てしまう。コードが返ってきた＝サーバーは応答している。
+http_code() {
+  local scheme=$1
+  # 自己署名証明書なので -k（検証をとばす）で応答だけ見る
+  curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
+    "${scheme}://127.0.0.1:${APP_PORT}/" 2>/dev/null
+}
+
+# 認証の門が閉まっている状態を表すコード（未ログインなら正常にこれが返る）。
+HTTP_UNAUTHORIZED=401
+# curl が接続すらできなかったときのコード。
+HTTP_NO_RESPONSE=000
+
+report_response() {
+  local scheme=$1 code=$2
+  if [[ "$code" == "$HTTP_UNAUTHORIZED" ]]; then
+    say "${scheme} で応答しています（${code}: アクセスキー待ち。正常です）。"
+  else
+    say "${scheme} で応答しています（${code}）。"
+  fi
+}
+
 show_status() {
-  local pid
+  local pid https_code http_code_plain
   pid=$(server_pid)
   if [[ -z "$pid" ]]; then
     say "起動していません。"
     return 1
   fi
   say "プロセスは動いています (PID ${pid})"
-  # 自己署名証明書なので -k（検証をとばす）で応答だけ見る
-  if curl -fsSk --max-time 5 "https://127.0.0.1:${APP_PORT}/" >/dev/null 2>&1; then
-    say "HTTPS で応答しています。"
-  elif curl -fsS --max-time 5 "http://127.0.0.1:${APP_PORT}/" >/dev/null 2>&1; then
-    say "HTTP で応答しています。"
-  else
-    err "ポート ${APP_PORT} が応答しません。ログ: tail -50 ${LOG_FILE}"
-    return 1
+
+  https_code=$(http_code https)
+  if [[ "$https_code" != "$HTTP_NO_RESPONSE" ]]; then
+    report_response HTTPS "$https_code"
+    return 0
   fi
+
+  http_code_plain=$(http_code http)
+  if [[ "$http_code_plain" != "$HTTP_NO_RESPONSE" ]]; then
+    report_response HTTP "$http_code_plain"
+    return 0
+  fi
+
+  err "ポート ${APP_PORT} が応答しません。ログ: tail -50 ${LOG_FILE}"
+  return 1
 }
 
 case "${1:-start}" in
