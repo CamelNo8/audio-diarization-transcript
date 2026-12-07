@@ -31,7 +31,7 @@ def プロセッサ(tmp_path, monkeypatch):
     processor = AudioProcessor(
         audio_file=tmp_path / "input.wav",
         output_csv_path=出力パス,
-        mlx_model_id="large-v3",
+        whisper_model_id="large-v3",
         pyannote_model_id="pyannote/speaker-diarization-3.1",
         hf_token="dummy-token",
     )

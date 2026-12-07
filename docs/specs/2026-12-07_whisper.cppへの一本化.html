@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 文字起こしを whisper.cpp 一本に統一する</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>文字起こしを whisper.cpp 一本に統一する</h1>
+  <p class="meta">
+    作成日: 2026-12-07 ／ 状態: <span class="status doing">Mac で確認済み・Spark 実機確認待ち</span>（2026-12-07 / 536テスト通過 / 実素材で mlx-whisper と一致） ／
+    対象: <code>src/whisper_backends/</code> 一式・<code>src/diarization/processor.py</code>・
+    <code>src/cli/runner.py</code>・<code>src/web/routes/transcription.py</code>・
+    <code>templates/step1.html</code>・<code>src/spark/server.py</code>・
+    <code>pyproject.toml</code>・<code>README.md</code>
+  </p>
+</header>
+
+<h2>1. 目的</h2>
+
+<p>
+いまは OS ごとに別のライブラリを使っている（Mac は mlx-whisper、Windows / Linux x86 は
+faster-whisper、Linux aarch64 は transformers）。この「3本立て」が2つの問題を生んでいる。
+</p>
+
+<ul>
+  <li><strong>GB10（aarch64）で時刻が30秒ずつ早くなる。</strong> transformers のパイプラインだけが
+      絶対時刻をタイムスタンプトークンから積み上げるため、幻聴で窓が崩壊すると進んだ30秒が時刻に乗らない。</li>
+  <li><strong>環境ごとにビルドが壊れる。</strong> CTranslate2 に aarch64 用 CUDA ビルドが無い、
+      onnxruntime-gpu に aarch64 wheel が無い、など「その環境だけの回避策」が増え続けている。</li>
+</ul>
+
+<p>
+先生のレビュー（最適化は後回しでよい／1つのライブラリで複数 OS を見るほうが安定してビルドできる）に従い、
+<strong>whisper.cpp 1本に統一</strong>する。既存の3バックエンドは撤去する。
+</p>
+
+<div class="banner info">
+  <h3>この方針で決まっていること（2026-12-07 クライアント確定）</h3>
+  <ul>
+    <li>実装はこのリポジトリで行い、テスト後に修正が無ければアーキテクチャを新プライベートリポジトリへ持っていく</li>
+    <li>mlx-whisper / faster-whisper / transformers は<strong>全部撤去</strong>し、whisper.cpp のみにする</li>
+    <li>Spark・Windows の<strong>両方に CUDA ビルド手順を用意</strong>する</li>
+    <li>ggml モデルは<strong>初回自動ダウンロード</strong>。環境変数で手動配置にも対応する</li>
+  </ul>
+</div>
+
+<h2>2. 調査結果: 時刻ずれの対策は whisper.cpp 側にある</h2>
+
+<p>
+whisper.cpp v1.8.5 のソースを読んで確認した。<strong>ご指摘の「崩壊1回ごとに −30秒」は原理的に起きない。</strong>
+</p>
+
+<table>
+  <tr><th>観点</th><th>whisper.cpp の実装</th><th>判定</th></tr>
+  <tr>
+    <td>絶対時刻の作り方</td>
+    <td><code>whisper.cpp:7807</code> <code>t0 = seek + 2*(tid - token_beg)</code>、
+        <code>:7878</code> <code>t1 = min(seek + seek_delta, audio_len)</code>。
+        <strong>実際の窓位置 <code>seek</code> から計算</strong>している。</td>
+    <td class="verdict-ok">対策済</td>
+  </tr>
+  <tr>
+    <td>窓が崩壊したとき</td>
+    <td><code>:7585</code> / <code>:7595</code> で <code>seek_delta = 100*WHISPER_CHUNK_SIZE</code>（30秒丸ごと）に
+        してから <code>:7944</code> <code>seek += seek_delta</code>。
+        <strong>進んだ30秒がそのまま次の時刻に乗る</strong>ので積み重ならない。</td>
+    <td class="verdict-ok">対策済</td>
+  </tr>
+  <tr>
+    <td>幻聴対策</td>
+    <td>既定値が <code>no_context = true</code>（= <code>condition_on_prev_tokens=False</code> 相当）、
+        <code>temperature_inc 0.2</code> の温度フォールバック、<code>entropy_thold 2.4</code>、
+        <code>logprob_thold -1.0</code>、<code>no_speech_thold 0.6</code>。
+        transformers に手で足そうとしていた設定が、ほぼ既定で入っている。</td>
+    <td class="verdict-ok">既定で有効</td>
+  </tr>
+  <tr>
+    <td>長さゼロのセグメント</td>
+    <td>最小長 10ms の保証（<code>:8201-8206</code>）は VAD を使った経路にしか無い。
+        通常経路では <code>t0 == t1</code> が理屈のうえでは起こりうる。</td>
+    <td class="verdict-mid">自分で保険を書く</td>
+  </tr>
+  <tr>
+    <td>セグメントの重なり・逆行</td>
+    <td>前のセグメントの終了で切り上げる処理（<code>:8070</code>）は
+        <code>whisper_full_parallel</code>（マルチプロセス）経路だけ。</td>
+    <td class="verdict-mid">自分で保険を書く</td>
+  </tr>
+</table>
+
+<div class="banner warn">
+  <h3>だから書く対策コード</h3>
+  <p>
+    ずれの本体は whisper.cpp 側で解決済みなので、こちらで足すのは
+    <strong>出力セグメントの時刻を整える後処理1つだけ</strong>にする（新規 <code>src/whisper_backends/segments.py</code>）。
+  </p>
+  <ol>
+    <li>10ms 単位の <code>t0</code> / <code>t1</code> を秒に直す（<code>/100.0</code>）</li>
+    <li>直前の終了時刻より前に戻っている開始時刻は、直前の終了時刻に合わせる（逆行の排除）</li>
+    <li><code>end &lt;= start</code> のときは <code>start + 0.01</code> 秒に伸ばす（長さゼロの字幕を作らない）</li>
+    <li>本文が空のセグメントは落とす</li>
+  </ol>
+</div>
+
+<h2>3. 調査結果: 対応OSと精度</h2>
+
+<h3>3-1. 対応OS（<code>pywhispercpp</code> 1.5.1 の PyPI wheel を実際に確認）</h3>
+
+<table>
+  <tr><th>環境</th><th>PyPI wheel</th><th>GPU</th><th>必要な作業</th></tr>
+  <tr><td>macOS (Apple Silicon)</td><td>あり <code>macosx_11_0_arm64</code></td>
+      <td><strong>Metal が効く</strong>（wheel に <code>libggml-metal.dylib</code> 同梱）</td>
+      <td><code>pip install pywhispercpp</code> だけ</td></tr>
+  <tr><td>Linux x86_64</td><td>あり</td><td>CPU のみ</td><td>CUDA を使うならソースビルド</td></tr>
+  <tr><td>Linux aarch64（Spark / GB10）</td><td>あり</td><td>CPU のみ</td><td>CUDA を使うならソースビルド</td></tr>
+  <tr><td>Windows (amd64)</td><td>あり</td><td>CPU のみ</td><td>CUDA を使うならソースビルド</td></tr>
+</table>
+
+<p>
+Spark には <code>/usr/local/cuda/bin/nvcc</code>（CUDA 13.0.88）と <code>cmake 3.28.3</code> が入っていることを
+SSH で確認済み。プロキシでブロックされる NVIDIA リポジトリは使わないので、
+<code>GGML_CUDA=1</code> のソースビルドは現状の Spark でそのまま通る見込み。
+</p>
+
+<h3>3-2. 精度</h3>
+
+<p>
+重みは同じ OpenAI Whisper なので、<strong>デコード設定を揃えれば実用上同等</strong>。差が出るのは次の2点だけなので、両方とも揃える。
+</p>
+
+<table>
+  <tr><th>要因</th><th>対応</th></tr>
+  <tr><td>量子化モデル（q5_0 等）は少し精度が落ちる</td><td><strong>f16 の ggml モデル</strong>（<code>ggml-large-v3.bin</code>）を使う</td></tr>
+  <tr><td>whisper.cpp の既定は greedy。いまの faster-whisper は <code>beam_size=5</code></td>
+      <td><span class="verdict-ng">当初はビームサーチに揃える方針だったが、実測して撤回した</span>（下の「3-3」を参照）。
+          <strong>greedy（<code>best_of=5</code>）を使う。</strong></td></tr>
+</table>
+
+<h3 id="beam">3-3. ビームサーチを使わないと決めた実測（2026-12-07 / Mac M2 / large-v3 f16）</h3>
+
+<p>
+アニメ1話の冒頭3分（0〜120秒が音楽、120秒以降が会話）で比較した。
+</p>
+
+<table>
+  <tr><th>設定</th><th>セグメント数</th><th>「♪ 音楽」の行</th><th>結果</th></tr>
+  <tr><td>ビームサーチ（幅5）＋幻聴対策</td><td>7</td><td>6</td>
+      <td class="verdict-ng">全区間が「♪ 音楽」。120秒以降の会話を<strong>すべて落とした</strong></td></tr>
+  <tr><td>ビームサーチ（幅5）のみ</td><td>7</td><td>6</td><td class="verdict-ng">同上（幻聴対策の設定は無関係）</td></tr>
+  <tr><td>greedy（既定）</td><td>40</td><td>0</td><td class="verdict-ok">120秒から正常に復帰</td></tr>
+  <tr><td>greedy ＋ <code>best_of=5</code> ＋ 幻聴対策</td><td>40</td><td>0</td><td class="verdict-ok">同上。<strong>これを採用</strong></td></tr>
+</table>
+
+<p>
+25秒（窓1つ）だけならビームサーチでも正しく文字起こしできたので、
+<strong>窓をまたいだときに幻聴から復帰できないのがビームサーチ側の弱点</strong>と判断した。
+温度フォールバック（<code>temperature_inc</code>）は greedy の候補（<code>best_of</code>）と組み合わせて働くため、
+greedy のほうが幻聴に強い。
+</p>
+
+<p>
+同じクリップを旧 mlx-whisper（large-v3）でも流し、greedy 版と内容・時刻が一致することを確認した
+（「先輩」120.00秒、「初めまして」130.02秒 … いずれも 0.1 秒以内）。
+</p>
+
+<table>
+  <tr><th>実装</th><th>3分素材の処理時間（Mac M2 / large-v3 f16）</th></tr>
+  <tr><td>whisper.cpp（ビームサーチ幅5）</td><td>180 秒 <span class="out">※精度も出ていないので採用しない</span></td></tr>
+  <tr><td><strong>whisper.cpp（greedy / 採用）</strong></td><td><strong>17.4 秒</strong></td></tr>
+  <tr><td>旧 mlx-whisper</td><td>17.9 秒</td></tr>
+</table>
+
+<p>
+ビームサーチは精度も速度も悪かった。greedy なら Metal 上で旧 mlx-whisper と同じ速さが出ている。
+</p>
+
+<div class="banner note">
+  <h3>音楽区間の「ご視聴ありがとうございました」について</h3>
+  <p>
+    0〜120秒の音楽区間では、whisper.cpp も mlx-whisper も
+    「ご視聴ありがとうございました」という定型の幻聴を出す。これは既存の
+    <code>src/whisper_backends/hallucination.py</code> が既定フレーズとして落とすので、字幕には出ない。
+  </p>
+</div>
+
+<h2>4. 実装後の構成</h2>
+
+<pre><code>src/whisper_backends/
+├── backend.py        公開API transcribe_full（モデル読込キャッシュ＋実行）
+├── model_ids.py      品質キー → ggml モデル名 への正規化（中身を差し替え）
+├── model_files.py    【新規】ggml モデルの置き場の解決（環境変数 / 自動DL）
+├── segments.py       【新規】セグメント時刻の正規化（2章の対策コード）
+└── hallucination.py  既存のまま（変更なし）
+
+削除: mlx.py / faster_whisper.py / transformers_backend.py</code></pre>
+
+<h3>4-1. 公開API</h3>
+
+<pre><code>def transcribe_full(
+    audio_path: Path,
+    model_id: str = DEFAULT_WHISPER_MODEL,   # "large-v3"
+    language: str = "ja",
+) -> dict[str, Any]:
+    """{"segments": [{"start", "end", "text"}, ...]} を返す。"""</code></pre>
+
+<p>
+戻り値の形は今と同じなので、話者の割り当て以降（<code>src/diarization/transcript.py</code>、
+<code>hallucination.py</code>、CSV / SRT 出力）は<strong>手を入れない</strong>。
+引数の <code>backend</code> と <code>prefer_device</code> は役目が無くなるので撤去する
+（GPU は whisper.cpp が自動で使い、無ければ CPU に落ちる）。
+</p>
+
+<h3>4-2. デコード設定（<code>src/config.py</code> に定数として置く）</h3>
+
+<table>
+  <tr><th>設定</th><th>値</th><th>理由</th></tr>
+  <tr><td><code>params_sampling_strategy</code> / <code>greedy.best_of</code></td><td>0（greedy） / 5</td><td>ビームサーチは幻聴から復帰できないため使わない（3-3 の実測）</td></tr>
+  <tr><td><code>no_context</code></td><td>True（既定どおり）</td><td>前の窓の文を引き継がない。幻聴の連鎖を止める</td></tr>
+  <tr><td><code>temperature</code> / <code>temperature_inc</code></td><td>0.0 / 0.2（既定どおり）</td><td>崩壊した窓を温度を上げて再試行する</td></tr>
+  <tr><td><code>entropy_thold</code> / <code>logprob_thold</code> / <code>no_speech_thold</code></td><td>2.4 / -1.0 / 0.6（既定どおり）</td><td>再試行と無音判定の閾値</td></tr>
+  <tr><td><code>language</code> / <code>translate</code></td><td>"ja" / False</td><td>日本語の文字起こし（翻訳しない）</td></tr>
+  <tr><td><code>print_progress</code> / <code>print_realtime</code></td><td>False</td><td>ログは <code>src/common/logging.py</code> に統一する（<code>print</code> を使わない）</td></tr>
+  <tr><td><code>context_params.use_gpu</code></td><td>True</td><td>Metal / CUDA があれば使う</td></tr>
+</table>
+
+<h3>4-3. モデルファイルの扱い</h3>
+
+<ul>
+  <li>既定モデルは <code>DEFAULT_WHISPER_MODEL = "large-v3"</code>（<code>ggml-large-v3.bin</code>、f16、約3.1GB）。</li>
+  <li>置き場は環境変数 <code>WHISPER_CPP_MODEL_DIR</code>。未設定なら <code>&lt;リポジトリ&gt;/models/</code>。</li>
+  <li>そこに無ければ HuggingFace の <code>ggerganov/whisper.cpp</code> から初回ダウンロードする。</li>
+  <li><code>model_id</code> に <code>.bin</code> のパスを渡したら、ダウンロードせずそのファイルを使う（手動配置・オフライン運用向け）。</li>
+  <li><code>models/</code> は <code>.gitignore</code> に入れる。</li>
+</ul>
+
+<h3>4-4. 呼び出し側の変更</h3>
+
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/diarization/processor.py</code></td><td><code>whisper_backend</code> 引数を撤去。<code>mlx_model_id</code> → <code>whisper_model_id</code> に改名</td></tr>
+  <tr><td><code>src/transcription.py</code></td><td><code>TranscriptionSettings.backend</code> を撤去</td></tr>
+  <tr><td><code>src/cli/runner.py</code></td><td><code>--whisper_backend</code> を削除。<code>--mlx_model</code> → <code>--whisper_model</code> に改名（名前が実態と合わなくなるため。README も直す）</td></tr>
+  <tr><td><code>src/web/routes/transcription.py</code></td><td><code>whisper_backend</code> フォーム項目を削除</td></tr>
+  <tr><td><code>templates/step1.html</code></td><td>「文字起こしエンジン」の選択を削除。カスタムモデルの既定値を <code>large-v3</code> に</td></tr>
+  <tr><td><code>src/spark/server.py</code></td><td><code>whisper_backend="faster"</code> の固定指定を削除</td></tr>
+</table>
+
+<h3>4-5. 依存関係（<code>pyproject.toml</code>）</h3>
+
+<table>
+  <tr><th>操作</th><th>パッケージ</th><th>理由</th></tr>
+  <tr><td>追加</td><td><code>pywhispercpp&gt;=1.5.1</code></td><td>whisper.cpp の Python バインディング（全OS wheel あり）</td></tr>
+  <tr><td>削除</td><td><code>mlx-whisper</code>、<code>faster-whisper</code></td><td>使わなくなる</td></tr>
+  <tr><td>残す</td><td><code>transformers</code></td><td>字幕マッチングの <code>sentence-transformers</code> が依存している（文字起こしには使わない）</td></tr>
+  <tr><td>残す</td><td><code>torch</code> / <code>torchaudio</code></td><td>話者分離（pyannote）が使う</td></tr>
+</table>
+
+<h3>4-6. CUDA ビルド手順（README に追記する内容）</h3>
+
+<p><strong>Spark（GB10 / aarch64 / sm_121）</strong></p>
+<pre><code>ntut                                    # 学内プロキシ
+export PATH=/usr/local/cuda/bin:$PATH
+export CMAKE_ARGS="-DCMAKE_CUDA_ARCHITECTURES=121"
+GGML_CUDA=1 uv pip install --no-cache --force-reinstall \
+  "git+https://github.com/absadiki/pywhispercpp"</code></pre>
+
+<p><strong>Windows（NVIDIA GPU）</strong></p>
+<pre><code>:: 前提: Visual Studio 2022 Build Tools（C++）＋ CUDA Toolkit
+set GGML_CUDA=1
+uv pip install --no-cache --force-reinstall "git+https://github.com/absadiki/pywhispercpp"</code></pre>
+
+<p>
+GPU が効いているかは、whisper.cpp の初期化ログに <code>Metal</code> / <code>CUDA</code> のデバイス名が出るかで判定できる。
+確認用に、ログを一度だけ標準出力へ流す方法も README に書く。
+</p>
+
+<h2>5. やらないこと</h2>
+
+<ul>
+  <li>whisper.cpp の VAD（silero）機能は使わない。いまも <code>vad_filter=False</code> で運用しているので、挙動を変えない。</li>
+  <li>量子化モデル（q5_0 等）への対応は入れない。精度優先の方針に反する。</li>
+  <li>単語単位タイムスタンプ（DTW）は入れない。いまのセグメント単位で足りている。</li>
+  <li>話者分離・話者照合・字幕マッチングには手を入れない。</li>
+</ul>
+
+<h2>6. リスクと対処</h2>
+
+<table>
+  <tr><th>リスク</th><th>対処</th></tr>
+  <tr><td>Spark で ggml モデル（3.1GB）のダウンロードがプロキシで詰まる</td><td><code>ntut</code> を通したシェルで事前に取得。詰まるなら Mac で落として <code>scp</code> → <code>WHISPER_CPP_MODEL_DIR</code> で指定</td></tr>
+  <tr><td>Spark の CUDA ビルドが通らない</td><td>CPU wheel でも動くので、まず CPU で正しさ（時刻ずれの解消）を確認し、速度は後から取り返す</td></tr>
+  <tr><td><code>no_speech_thold</code> などのパラメータ名がバインディング側で通らない</td><td>Phase 0 で Mac 実機に入れて1つずつ通るか確認してから実装に入る（通らないものは既定値に任せる）</td></tr>
+  <tr><td>CPU 推論だと 15分素材で数十分かかる可能性</td><td>Mac は Metal が効くので影響は Spark / Windows のみ。CUDA ビルドで解消する</td></tr>
+</table>
+
+<h2>7. ToDo</h2>
+
+<div class="banner note">
+  <h3>進め方</h3>
+  <p>
+    TDD（Red → Green → Refactor）で進める。失敗するテストを先に書き、実行して落ちることを出力で示してから実装する。
+    <strong>ファイル削除（Phase 3-3）は実行前に必ず承認を取る。</strong>
+  </p>
+</div>
+
+<div class="phase">
+  <h3>Phase 0: 事前確認（Mac 実機）</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>0-1</td><td><code>pywhispercpp</code> を入れ、Metal が効くこと（初期化ログ）を確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>0-2</td><td>4-2 のパラメータが全部通るか、短い音声で1回ずつ確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>0-3</td><td><code>t0</code> / <code>t1</code> が 10ms 単位であることを実測で確認</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 1: セグメント時刻の正規化（2章の対策コード）</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>1-1</td><td><code>tests/test_whisper_segments.py</code> を書いて失敗を確認（正常系／0件・1件・同一時刻／逆行・負値）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>1-2</td><td><code>src/whisper_backends/segments.py</code> を実装（Green）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 2: モデル指定とモデルファイルの解決</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>2-1</td><td><code>model_ids.py</code> のテストを ggml 名への正規化に書き換えて失敗を確認</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2-2</td><td><code>model_ids.py</code> の中身を差し替え（mlx / HF リポジトリ変換を撤去）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2-3</td><td><code>model_files.py</code> のテストを書いて失敗を確認（環境変数・<code>.bin</code> 直指定・未取得時）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2-4</td><td><code>model_files.py</code> を実装（ダウンロードはモックで検証）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 3: backend.py の差し替えと旧バックエンドの撤去</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>3-1</td><td><code>backend.py</code> のテストを書いて失敗を確認（モデル読込のキャッシュ・渡すパラメータ・正規化の適用）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3-2</td><td><code>backend.py</code> を whisper.cpp 呼び出しに差し替え</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3-3</td><td><code>mlx.py</code> / <code>faster_whisper.py</code> / <code>transformers_backend.py</code> を削除（承認取得済）。<code>tests/test_transcription_backend.py</code> は削除せず whisper.cpp 向けに書き換え</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 4: 呼び出し側の修正</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>4-1</td><td><code>processor.py</code> / <code>transcription.py</code> の引数を整理</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4-2</td><td>CLI の <code>--whisper_backend</code> 削除・<code>--whisper_model</code> へ改名</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4-3</td><td>Web ルートとテンプレートからエンジン選択を削除</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4-4</td><td><code>src/spark/server.py</code> の固定指定を削除</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4-5</td><td>既存テスト（<code>test_transcription_backend.py</code> / <code>test_web_transcription.py</code> / <code>test_diarization_processor.py</code>）を新仕様に合わせて更新</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 5: 依存関係とドキュメント</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>5-1</td><td><code>pyproject.toml</code> を 4-5 のとおり更新し、<code>uv.lock</code> を更新</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5-2</td><td><code>models/</code> を <code>.gitignore</code> に追加</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5-3</td><td>README を更新（バックエンド表・CUDA ビルド手順・モデル配置・CLI の引数名）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 6: 検証（Mac）</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>6-1</td><td><code>pytest</code> 全件と <code>ruff</code> を通し、出力を提示</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>6-2</td><td>実素材（アニメ1話の冒頭3分）を通し、旧 mlx-whisper と時刻・内容が一致することを確認（3-3 の表）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>Phase 7: 検証（Spark 実機）</h3>
+  <table>
+    <tr><th>No</th><th>内容</th><th>状態</th></tr>
+    <tr><td>7-1</td><td>Spark で <code>GGML_CUDA=1</code> ビルドが通るか確認（<span class="status hold">本人作業</span> プロキシ投入が必要）</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>7-2</td><td>ggml モデルを配置し、CUDA が効いていることをログで確認</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>7-3</td><td><strong>30秒ずれが出ていた素材</strong>を通し、ずれが消えたことを確認</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>7-4</td><td>全ToDo完了後、この仕様書を <code>docs/specs/archive/</code> へ移す</td><td><span class="status todo">未着手</span></td></tr>
+  </table>
+</div>
+
+<footer class="page">
+  仕様書: 2026-12-07 作成 ／ audio-diarization-transcript
+</footer>
+
+</div>
+</body>
+</html>

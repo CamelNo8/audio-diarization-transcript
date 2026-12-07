@@ -1,260 +1,136 @@
-"""文字起こしバックエンドのモデルID変換とバックエンド選択の特性テスト。
+"""whisper.cpp バックエンドの公開API（src/whisper_backends/backend.py）。
 
-リファクタリング前の ``transcription_backend.py`` の振る舞いを固定する。
-分割後の ``src/whisper_backends/`` に対して同じ期待値を保つ。
-Whisper の実推論は行わず、変換・分岐のロジックだけを検証する。
+pywhispercpp の ``Model`` は重いので、偽物に差し替えて
+「どのモデルをどのパラメータで読み込み、結果をどう整えるか」だけを検証する。
 """
-
-from __future__ import annotations
 
 import sys
 import types
+from pathlib import Path
 
 import pytest
-import torch
-
-from src.whisper_backends import backend as tb
-from src.whisper_backends import faster_whisper as fw
-from src.whisper_backends import model_ids
-
-
-class Test実行環境の判定:
-    """is_apple_silicon — mlx-whisper が使えるかの判定に使う。"""
-
-    @pytest.mark.parametrize("machine", ["arm64", "aarch64"])
-    def test_macOSのARMならTrueになる(self, monkeypatch, machine):
-        monkeypatch.setattr(tb.platform, "system", lambda: "Darwin")
-        monkeypatch.setattr(tb.platform, "machine", lambda: machine)
-
-        assert tb.is_apple_silicon() is True
-
-    @pytest.mark.parametrize(
-        ("system", "machine"),
-        [("Darwin", "x86_64"), ("Linux", "aarch64"), ("Windows", "AMD64")],
-    )
-    def test_それ以外の環境ではFalseになる(self, monkeypatch, system, machine):
-        monkeypatch.setattr(tb.platform, "system", lambda: system)
-        monkeypatch.setattr(tb.platform, "machine", lambda: machine)
-
-        assert tb.is_apple_silicon() is False
-
-
-class TestFasterWhisperのモデル名変換:
-    """_to_faster_whisper_model — 任意の指定をサイズ名へ寄せる。"""
-
-    @pytest.mark.parametrize(
-        ("model_id", "expected"),
-        [
-            ("large-v3", "large-v3"),
-            ("mlx-community/whisper-large-v3-mlx", "large-v3"),
-            ("mlx-community/whisper-large-v3-turbo", "large-v3-turbo"),
-            ("openai/whisper-medium", "medium"),
-            ("tiny", "tiny"),
-            ("LARGE-V2", "large-v2"),
-        ],
-    )
-    def test_モデル指定からサイズ名が取り出される(self, model_id, expected):
-        assert model_ids.to_faster_whisper_model(model_id) == expected
-
-    def test_判別できない指定はlarge_v3になる(self):
-        assert model_ids.to_faster_whisper_model("unknown-model") == "large-v3"
-
-    @pytest.mark.parametrize(
-        "model_id", ["distil-large-v3", "distil-large-v2", "DISTIL-LARGE-V3"]
-    )
-    def test_distil指定はdistilのまま解決される(self, model_id):
-        assert model_ids.to_faster_whisper_model(model_id) == model_id.lower()
-
-    def test_サイズ名は他を含むものほど先に並んでいる(self):
-        """並び順そのものが仕様。
-
-        判定が部分一致（``size in lowered``）のため、``distil-large-v3`` が
-        ``large-v3`` より後ろにあると永久に選ばれない。順序を崩したら
-        気付けるようにここで固定する。
-        """
-        sizes = model_ids.FASTER_WHISPER_SIZES
-
-        for i, size in enumerate(sizes):
-            後ろに並ぶ候補 = sizes[i + 1 :]
-            自分を含む候補 = [他 for 他 in 後ろに並ぶ候補 if size in 他]
-            assert 自分を含む候補 == [], (
-                f"{size!r} は {自分を含む候補} より後ろに置く必要がある"
-            )
-
-
-class TestMLXリポジトリ変換:
-    """_to_mlx_repo — 品質キーを mlx-community のリポジトリへ変換する。"""
-
-    @pytest.mark.parametrize(
-        ("model_id", "expected"),
-        [
-            ("large-v3", "mlx-community/whisper-large-v3-mlx"),
-            ("turbo", "mlx-community/whisper-large-v3-turbo"),
-            ("medium", "mlx-community/whisper-medium-mlx"),
-            ("tiny", "mlx-community/whisper-tiny-mlx"),
-        ],
-    )
-    def test_品質キーがmlxリポジトリになる(self, model_id, expected):
-        assert model_ids.to_mlx_repo(model_id) == expected
 
-    def test_既にmlxリポジトリならそのまま返る(self):
-        repo = "mlx-community/whisper-large-v2-mlx"
+from src.config import WHISPER_CPP_BEST_OF, WHISPER_CPP_DECODE_PARAMS
+from src.whisper_backends import backend
+from src.whisper_backends import model_files
 
-        assert model_ids.to_mlx_repo(repo) == repo
 
-    def test_判別できない指定はlarge_v3のmlxリポジトリになる(self):
-        assert model_ids.to_mlx_repo("unknown") == "mlx-community/whisper-large-v3-mlx"
+class _FakeSegment:
+    """pywhispercpp の Segment（時刻は10ミリ秒単位）。"""
 
-    @pytest.mark.parametrize("model_id", ["distil-large-v3", "distil-large-v2"])
-    def test_distil指定は警告つきでlarge_v3のmlxリポジトリになる(
-        self, model_id, caplog
-    ):
-        # mlx-community に distil の対応リポジトリが無いため既定へ落とす。
-        # 黙って別モデルに差し替えないよう、警告を出すことまで固定する。
-        with caplog.at_level("WARNING"):
-            repo = model_ids.to_mlx_repo(model_id)
+    def __init__(self, t0: int, t1: int, text: str):
+        self.t0 = t0
+        self.t1 = t1
+        self.text = text
 
-        assert repo == "mlx-community/whisper-large-v3-mlx"
-        assert "distil" in caplog.text.lower()
 
+class _FakeModel:
+    """読み込み回数と受け取った引数を記録する偽の Model。"""
 
-class TestHuggingFaceリポジトリ変換:
-    """_to_hf_whisper_repo — transformers バックエンド用のリポジトリを決める。"""
+    instances: list["_FakeModel"] = []
+    segments_to_return: list[_FakeSegment] = []
 
-    @pytest.mark.parametrize(
-        ("model_id", "expected"),
-        [
-            ("large-v3", "openai/whisper-large-v3"),
-            ("turbo", "openai/whisper-large-v3-turbo"),
-            ("small", "openai/whisper-small"),
-        ],
-    )
-    def test_品質キーがopenaiリポジトリになる(self, model_id, expected):
-        assert model_ids.to_hf_whisper_repo(model_id) == expected
+    def __init__(self, model, **kwargs):
+        self.model = model
+        self.kwargs = kwargs
+        self.transcribe_calls: list[tuple] = []
+        _FakeModel.instances.append(self)
 
-    @pytest.mark.parametrize(
-        "repo", ["openai/whisper-medium", "distil-whisper/distil-large-v3"]
-    )
-    def test_フルリポジトリ指定はそのまま返る(self, repo):
-        assert model_ids.to_hf_whisper_repo(repo) == repo
+    def transcribe(self, media, **params):
+        self.transcribe_calls.append((media, params))
+        return list(_FakeModel.segments_to_return)
 
-    def test_判別できない指定はlarge_v3になる(self):
-        assert model_ids.to_hf_whisper_repo("unknown") == "openai/whisper-large-v3"
 
-    @pytest.mark.parametrize(
-        ("model_id", "expected"),
-        [
-            ("distil-large-v3", "distil-whisper/distil-large-v3"),
-            ("distil-large-v2", "distil-whisper/distil-large-v2"),
-        ],
-    )
-    def test_distilの品質キーがdistilリポジトリになる(self, model_id, expected):
-        assert model_ids.to_hf_whisper_repo(model_id) == expected
+@pytest.fixture
+def 偽モデル(monkeypatch):
+    """pywhispercpp.model.Model を偽物へ差し替え、モデルキャッシュを空にする。"""
+    _FakeModel.instances = []
+    _FakeModel.segments_to_return = [_FakeSegment(0, 150, "こんにちは")]
 
+    偽モジュール = types.ModuleType("pywhispercpp.model")
+    偽モジュール.Model = _FakeModel
+    monkeypatch.setitem(sys.modules, "pywhispercpp.model", 偽モジュール)
+    monkeypatch.setattr(backend, "_MODEL_CACHE", {})
+    return _FakeModel
 
-class Testバックエンドの選択:
-    """_resolve_backend — 明示指定を尊重し、auto なら環境から決める。"""
 
-    @pytest.mark.parametrize("backend", ["mlx", "faster", "transformers"])
-    def test_明示指定はそのまま採用される(self, backend):
-        assert tb.resolve_backend(backend) == backend
+class Test正常系:
+    def test_セグメントが秒に直って返る(self, 偽モデル):
+        偽モデル.segments_to_return = [
+            _FakeSegment(0, 150, "こんにちは"),
+            _FakeSegment(150, 320, "さようなら"),
+        ]
 
-    def test_大文字の指定も受け付ける(self):
-        assert tb.resolve_backend("MLX") == "mlx"
+        result = backend.transcribe_full(Path("audio.wav"))
 
-    @pytest.mark.parametrize("backend", ["auto", None, ""])
-    def test_autoやNoneはApple_Siliconならmlxになる(self, monkeypatch, backend):
-        monkeypatch.setattr(tb, "is_apple_silicon", lambda: True)
+        assert result == {
+            "segments": [
+                {"start": 0.0, "end": 1.5, "text": "こんにちは"},
+                {"start": 1.5, "end": 3.2, "text": "さようなら"},
+            ]
+        }
 
-        assert tb.resolve_backend(backend) == "mlx"
+    def test_モデル指定はggmlモデル名に直して読み込む(self, 偽モデル):
+        backend.transcribe_full(
+            Path("audio.wav"), model_id="mlx-community/whisper-medium-mlx"
+        )
 
-    @pytest.mark.parametrize("backend", ["auto", None, ""])
-    def test_autoやNoneはApple_Silicon以外ならfasterになる(self, monkeypatch, backend):
-        monkeypatch.setattr(tb, "is_apple_silicon", lambda: False)
+        assert 偽モデル.instances[0].model == "medium"
 
-        assert tb.resolve_backend(backend) == "faster"
+    def test_言語は呼び出しごとに渡す(self, 偽モデル):
+        backend.transcribe_full(Path("audio.wav"), language="en")
 
-    def test_未知のバックエンド名は環境判定にフォールバックする(self, monkeypatch):
-        monkeypatch.setattr(tb, "is_apple_silicon", lambda: False)
+        _media, params = 偽モデル.instances[0].transcribe_calls[0]
+        assert params["language"] == "en"
 
-        assert tb.resolve_backend("openai") == "faster"
+    def test_greedyと幻聴対策のパラメータを渡す(self, 偽モデル):
+        # ビームサーチは幻聴から復帰できないため使わない（src/config.py の注記）。
+        backend.transcribe_full(Path("audio.wav"))
 
+        kwargs = 偽モデル.instances[0].kwargs
+        assert kwargs["params_sampling_strategy"] == 0
+        assert "beam_search" not in kwargs
+        assert kwargs["greedy"]["best_of"] == WHISPER_CPP_BEST_OF
+        assert kwargs["no_context"] is WHISPER_CPP_DECODE_PARAMS["no_context"]
+        assert kwargs["context_params"]["use_gpu"] is True
 
-class Testデバイスの選択:
-    """select_whisper_device — CTranslate2 は cuda / cpu のみ対応。"""
+    def test_モデルの置き場を渡す(self, 偽モデル, monkeypatch, tmp_path):
+        monkeypatch.setenv(model_files.MODEL_DIR_ENV, str(tmp_path))
 
-    def test_cudaを希望されたらcudaになる(self):
-        assert tb.select_whisper_device(torch.device("cuda")) == "cuda"
+        backend.transcribe_full(Path("audio.wav"))
 
-    def test_mpsを希望されてもCUDAが無ければcpuになる(self, monkeypatch):
-        monkeypatch.setattr(tb.torch.cuda, "is_available", lambda: False)
+        assert 偽モデル.instances[0].kwargs["models_dir"] == str(tmp_path)
 
-        assert tb.select_whisper_device(torch.device("mps")) == "cpu"
+    def test_同じモデルなら2回目は読み込み直さない(self, 偽モデル):
+        backend.transcribe_full(Path("a.wav"))
+        backend.transcribe_full(Path("b.wav"))
 
-    def test_希望なしでCUDAが使えるならcudaになる(self, monkeypatch):
-        monkeypatch.setattr(tb.torch.cuda, "is_available", lambda: True)
+        assert len(偽モデル.instances) == 1
 
-        assert tb.select_whisper_device(None) == "cuda"
+    def test_別のモデルなら読み込み直す(self, 偽モデル):
+        backend.transcribe_full(Path("a.wav"), model_id="large-v3")
+        backend.transcribe_full(Path("b.wav"), model_id="small")
 
-    def test_希望なしでCUDAが使えなければcpuになる(self, monkeypatch):
-        monkeypatch.setattr(tb.torch.cuda, "is_available", lambda: False)
+        assert [m.model for m in 偽モデル.instances] == ["large-v3", "small"]
 
-        assert tb.select_whisper_device(None) == "cpu"
 
+class Test境界値:
+    def test_セグメントが無ければ空のリストが返る(self, 偽モデル):
+        偽モデル.segments_to_return = []
 
-class TestFasterWhisperのモデルキャッシュ:
-    """_get_model — 読み込みが重いため、要求した設定でキャッシュが効くこと。
+        assert backend.transcribe_full(Path("audio.wav")) == {"segments": []}
 
-    CTranslate2 が CUDA 非対応ビルドの環境（aarch64 など）では CPU へ
-    フォールバックする。このとき要求時のキーにもキャッシュを張らないと、
-    毎回 CUDA 初期化を試みては失敗し直すことになる。
-    """
+    def test_音声パスは文字列で渡す(self, 偽モデル):
+        backend.transcribe_full(Path("dir/audio.wav"))
 
-    @pytest.fixture(autouse=True)
-    def キャッシュを空にする(self, monkeypatch):
-        monkeypatch.setattr(fw, "_MODEL_CACHE", {})
+        media, _params = 偽モデル.instances[0].transcribe_calls[0]
+        assert media == "dir/audio.wav"
 
-    @staticmethod
-    def _WhisperModelを差し替える(monkeypatch, *, cuda対応: bool):
-        """faster_whisper.WhisperModel を数える偽物に差し替える。"""
-        呼び出し = []
 
-        class _偽モデル:
-            def __init__(self, model_name, device, compute_type):
-                呼び出し.append((model_name, device, compute_type))
-                if device == "cuda" and not cuda対応:
-                    raise RuntimeError(
-                        "This CTranslate2 package was not compiled with CUDA support"
-                    )
+class Test異常系:
+    def test_pywhispercppが無ければ導入方法つきのエラーになる(self, monkeypatch):
+        monkeypatch.setattr(backend, "_MODEL_CACHE", {})
+        monkeypatch.setitem(sys.modules, "pywhispercpp.model", None)
 
-        偽モジュール = types.ModuleType("faster_whisper")
-        偽モジュール.WhisperModel = _偽モデル
-        monkeypatch.setitem(sys.modules, "faster_whisper", 偽モジュール)
-        return 呼び出し
-
-    def test_同じ設定の二回目は読み込まれない(self, monkeypatch):
-        呼び出し = self._WhisperModelを差し替える(monkeypatch, cuda対応=True)
-
-        最初 = fw._get_model("large-v3", "cuda")
-        二回目 = fw._get_model("large-v3", "cuda")
-
-        assert 最初 is 二回目
-        assert len(呼び出し) == 1
-
-    def test_CPUへ落ちたあとも二回目は読み込まれない(self, monkeypatch):
-        呼び出し = self._WhisperModelを差し替える(monkeypatch, cuda対応=False)
-
-        最初 = fw._get_model("large-v3", "cuda")
-        呼び出し.clear()
-        二回目 = fw._get_model("large-v3", "cuda")
-
-        assert 最初 is 二回目
-        assert 呼び出し == [], "CUDA 初期化を再試行してはならない"
-
-    def test_CPUへ落ちた場合はCPU設定でも同じモデルが返る(self, monkeypatch):
-        self._WhisperModelを差し替える(monkeypatch, cuda対応=False)
-
-        cuda要求 = fw._get_model("large-v3", "cuda")
-        cpu要求 = fw._get_model("large-v3", "cpu")
-
-        assert cuda要求 is cpu要求
+        with pytest.raises(ImportError, match="pywhispercpp"):
+            backend.transcribe_full(Path("audio.wav"))

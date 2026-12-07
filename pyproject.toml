@@ -18,14 +18,14 @@ dependencies = [
     "pyannote-audio>=3.3.0,<4.0",
     "omegaconf>=2.3.0",  # pyannote 4.x で依存から外れたためのセーフティ
     "scipy>=1.10.0",
-    # Whisper 実装はプラットフォームで切り替える（src/whisper_backends/）
-    #   Mac (Apple Silicon) … mlx-whisper（Metal 最適化）
-    #   Windows / Linux      … faster-whisper（CUDA 対応・CPU フォールバック）
-    "mlx-whisper>=0.2.0 ; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "faster-whisper>=1.0.0",
+    # 文字起こしは whisper.cpp 1本（src/whisper_backends/）。
+    # PyPI の wheel は macOS arm64 / Linux x86_64・aarch64 / Windows が揃っており、
+    # macOS は wheel のまま Metal が効く。NVIDIA GPU を使う場合だけ
+    # GGML_CUDA=1 でソースビルドする（README 参照）。
+    "pywhispercpp>=1.5.1",
     "python-dotenv>=1.0.0",
     "numpy>=1.24.0",
-    # pyannote / mlx-whisper の互換性のためメジャー上限を制約
+    # pyannote の互換性のためメジャー上限を制約
     "huggingface_hub>=0.23,<1.0",
     "transformers>=4.40,<5.0",
     # 字幕統合（subtitle matcher / exporter）用

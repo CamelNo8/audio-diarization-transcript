@@ -135,14 +135,6 @@
                        value="pyannote/embedding">
             </div>
             <div class="dads-field">
-                <label class="dads-label" for="whisper-backend">文字起こしエンジン</label>
-                <select class="dads-select dads-select--sm" id="whisper-backend" name="whisper_backend">
-                    <option value="auto" selected>自動（OSで判定）</option>
-                    <option value="mlx">Mac: mlx-whisper（Metal）</option>
-                    <option value="faster">Windows / Linux: faster-whisper（CUDA）</option>
-                </select>
-            </div>
-            <div class="dads-field">
                 <label class="dads-label" for="whisper-quality-select">Whisper モデルの品質</label>
                 <select class="dads-select dads-select--sm" id="whisper-quality-select" name="whisper_quality"
                         onchange="toggleWhisperCustom()">
@@ -155,8 +147,8 @@
             <div class="dads-field u-hidden" id="whisper-custom-wrap">
                 <label class="dads-label" for="whisper-custom-model">カスタム モデルID</label>
                 <input class="dads-input dads-input--sm" type="text" id="whisper-custom-model"
-                       name="whisper_custom_model" value="mlx-community/whisper-large-v3-mlx">
-                <p class="dads-help">エンジンに合わせて自動で変換されます。</p>
+                       name="whisper_custom_model" value="large-v3">
+                <p class="dads-help">ggml モデルファイル(.bin)のパスも指定できます。</p>
             </div>
             <div class="dads-field">
                 <label class="dads-label" for="pyannote-model-id">話者分離モデル</label>

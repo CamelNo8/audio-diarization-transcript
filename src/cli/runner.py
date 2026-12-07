@@ -92,21 +92,12 @@ def _add_model_arguments(parser: argparse.ArgumentParser) -> None:
         help="話者照合に使用するモデル名",
     )
     parser.add_argument(
-        "--mlx_model",
+        "--whisper_model",
         type=str,
         default=DEFAULT_WHISPER_MODEL,
         help=(
-            "Whisper モデルID/品質"
-            "（例: large-v3, medium, small。エンジンに合わせ自動変換）"
-        ),
-    )
-    parser.add_argument(
-        "--whisper_backend",
-        type=str,
-        choices=["auto", "mlx", "faster"],
-        default="auto",
-        help=(
-            "文字起こしエンジン。auto=OS判定 / mlx=mlx-whisper / faster=faster-whisper"
+            "Whisper モデルの品質、または ggml モデルファイル(.bin)のパス"
+            "（例: large-v3, medium, small）"
         ),
     )
     parser.add_argument(
@@ -196,8 +187,7 @@ def _run(args: argparse.Namespace, output_csv_path: Path, identifier) -> int:
     出力は CSV・RTTM と、同じ名前の SRT（窓口1 の生成物）。
     """
     settings = TranscriptionSettings(
-        model_id=args.mlx_model,
-        backend=args.whisper_backend,
+        model_id=args.whisper_model,
         diarization_model_id=args.pyannote_model_id,
         hf_token=args.hf_token,
         num_speakers=args.num_speakers,

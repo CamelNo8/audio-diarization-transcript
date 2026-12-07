@@ -3,7 +3,7 @@
 PC から音声をアップロードすると、以下を GPU(CUDA) で実行して結果を返す:
   1. 背景音 / BGM 除去（audio-separator[gpu]）
   2. 話者分離（pyannote, CUDA）
-  3. 文字起こし（faster-whisper, CUDA）
+  3. 文字起こし（whisper.cpp, CUDA）
 
 話者照合（声紋DB）と GUI は PC 側に残すため、ここでは cluster_id 付きの
 セグメントと、照合用の処理済みボーカル WAV だけを返す。
@@ -152,13 +152,12 @@ def _transcribe(job: _JobRequest) -> dict:
         audio_file=job.wav_path,
         # API では CSV を書き出さないが、コンストラクタが要求するため渡す
         output_csv_path=WORK_DIR / f"{job.job_id}.csv",
-        mlx_model_id=job.options.model,
+        whisper_model_id=job.options.model,
         pyannote_model_id=job.options.pyannote_model_id,
         hf_token=job.hf_token,
         identifier=None,  # 照合は PC 側で行う
         denoise=separator_model is not None,
         separator_model=separator_model,
-        whisper_backend="faster",  # Linux/CUDA は faster-whisper 固定
     ) as processor:
         return processor.process_for_api(
             known_num_speakers=job.options.speaker_count,

@@ -69,7 +69,6 @@ class TranscriptionOptions:
     threshold: float = Form(DEFAULT_SPEAKER_THRESHOLD)
     num_speakers: str = Form("")
     embedding_model: str = Form(DEFAULT_EMBEDDING_MODEL)
-    whisper_backend: str = Form("auto")  # "auto" / "mlx" / "faster"
     whisper_quality: str = Form("")  # "large-v3" / "medium" / "small" / "__custom__"
     whisper_custom_model: str = Form("")
     pyannote_model_id: str = Form(DEFAULT_DIARIZATION_MODEL)
@@ -303,7 +302,6 @@ def _to_settings(run: _TranscriptionRun) -> TranscriptionSettings:
     options = run.options
     return TranscriptionSettings(
         model_id=options.whisper_model,
-        backend=options.whisper_backend,
         diarization_model_id=options.pyannote_model_id,
         hf_token=run.hf_token,
         num_speakers=parse_opt_int(options.num_speakers),

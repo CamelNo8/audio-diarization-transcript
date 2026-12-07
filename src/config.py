@@ -77,8 +77,44 @@ UNKNOWN_LABEL_PREFIX = "Unknown_"
 # ===================================================================
 # 文字起こし
 # ===================================================================
-#: Whisper の既定モデル（Apple Silicon / mlx-whisper 向け表記）
-DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-mlx"
+#: Whisper の既定モデル（whisper.cpp の ggml モデル名）
+DEFAULT_WHISPER_MODEL = "large-v3"
+
+#: whisper.cpp のサンプリング方式（0 = greedy / 1 = ビームサーチ）。
+#:
+#: **ビームサーチは使わない。** 実測（アニメ1話の冒頭3分、large-v3）で、
+#: ビームサーチ（幅5）は冒頭の音楽区間で「♪ 音楽」を出したあと復帰できず、
+#: 120秒以降の会話をすべて落とした。greedy は同じ素材で正しく復帰する。
+WHISPER_CPP_SAMPLING_STRATEGY = 0
+
+#: greedy の候補数。温度フォールバック時に複数候補から選ぶ
+#: （whisper.cpp 付属 CLI の既定値と同じ）。
+WHISPER_CPP_BEST_OF = 5
+
+#: whisper.cpp のデコード設定。
+#:
+#: 幻聴（ハルシネーション）対策は whisper.cpp の既定値がそのまま使えるので、
+#: 既定と同じ値を明示して固定している
+#: （ライブラリ更新で既定が変わっても挙動を変えないため）。
+#:
+#: - ``no_context`` … 前の窓の文を引き継がない。幻聴の連鎖を止める
+#: - ``temperature_inc`` … 崩壊した窓を温度を上げて再試行する
+#: - ``entropy_thold`` / ``logprob_thold`` … 再試行するかの閾値
+#: - ``no_speech_thold`` … 無音と判定する閾値
+WHISPER_CPP_DECODE_PARAMS = {
+    "no_context": True,
+    "temperature": 0.0,
+    "temperature_inc": 0.2,
+    "entropy_thold": 2.4,
+    "logprob_thold": -1.0,
+    "no_speech_thold": 0.6,
+    "translate": False,
+    "suppress_blank": True,
+    # 進捗や時刻の表示はライブラリ側では出さず、src/common/logging.py に任せる
+    "print_progress": False,
+    "print_realtime": False,
+    "print_timestamps": False,
+}
 
 #: 幻聴（ハルシネーション）とみなす定型フレーズ。
 #: 無音・音楽だけの区間で Whisper が出力しがちな、学習データ由来の決まり文句。

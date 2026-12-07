@@ -60,18 +60,16 @@ class AudioProcessor:
         self,
         audio_file: Path,
         output_csv_path: Path,
-        mlx_model_id: str,
+        whisper_model_id: str,
         pyannote_model_id: str,
         hf_token: str,
         identifier: Optional[SpeakerIdentifier] = None,
         denoise: bool = False,
         separator_model: Optional[str] = None,
-        whisper_backend: str = "auto",
     ):
         self.audio_file = audio_file
         self.output_csv_path = output_csv_path
-        self.mlx_model_id = mlx_model_id
-        self.whisper_backend = whisper_backend
+        self.whisper_model_id = whisper_model_id
         self.pyannote_model_id = pyannote_model_id
         self.hf_token = hf_token
         self.identifier = identifier
@@ -209,10 +207,8 @@ class AudioProcessor:
         """音声全体を文字起こしし、セグメントのリストを返す。"""
         result = transcribe_full(
             self.temp_wav_path,
-            model_id=self.mlx_model_id,
+            model_id=self.whisper_model_id,
             language=TRANSCRIPTION_LANGUAGE,
-            prefer_device=select_device(),
-            backend=self.whisper_backend,
         )
         return result.get("segments", [])
 

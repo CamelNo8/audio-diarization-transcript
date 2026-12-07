@@ -39,8 +39,6 @@ class TranscriptionSettings:
 
     #: Whisper のモデルID（``large-v3`` などの短縮表記も可）
     model_id: str = DEFAULT_WHISPER_MODEL
-    #: Whisper の実行系。``auto`` は環境に応じて選ぶ
-    backend: str = "auto"
     #: 話者分離（pyannote）のモデルID
     diarization_model_id: str = DEFAULT_DIARIZATION_MODEL
     #: Hugging Face トークン
@@ -90,13 +88,12 @@ def transcribe_to_srt(
     with AudioProcessor(
         audio_file=media_path,
         output_csv_path=csv_path,
-        mlx_model_id=settings.model_id,
+        whisper_model_id=settings.model_id,
         pyannote_model_id=settings.diarization_model_id,
         hf_token=settings.hf_token,
         identifier=identifier,
         denoise=separator_model is not None,
         separator_model=separator_model,
-        whisper_backend=settings.backend,
     ) as processor:
         is_success = processor.process_and_save_to_csv(
             known_num_speakers=settings.num_speakers

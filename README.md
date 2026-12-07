@@ -14,16 +14,28 @@ CLI（`main.py`）と、3 ステップを通しで行える **FastAPI + htmx の
 
 ## 動作環境
 
-### OS と文字起こしバックエンド
+### OS と文字起こしエンジン
 
-文字起こしバックエンドは実行環境に応じて自動で切り替わります（`src/whisper_backends/`）。
-ユーザーはモデルID（`large-v3` 等）をそのまま指定でき、必要に応じて各バックエンド用に変換されます。
+文字起こしは **whisper.cpp 1本**です（Python バインディングは
+[`pywhispercpp`](https://github.com/absadiki/pywhispercpp)、実装は `src/whisper_backends/`）。
+OS ごとにライブラリを切り替えることはしません。GPU を使うかどうかは whisper.cpp が自分で決め、
+使えなければ CPU で動きます。
 
-| 環境 | Whisper 実装 | 備考 |
+| 環境 | インストール | GPU |
 |---|---|---|
-| macOS (Apple Silicon) | **mlx-whisper** | Metal 最適化 |
-| Windows / Linux (x86_64) | **faster-whisper** | NVIDIA GPU があれば CUDA、無ければ CPU フォールバック |
-| DGX Spark (GB10 / aarch64) | **transformers (CUDA)** | aarch64 では CTranslate2 が CUDA 非対応のため。後述の専用セットアップが必要 |
+| macOS (Apple Silicon) | PyPI の wheel そのまま | **Metal が効く**（wheel に同梱） |
+| Windows / Linux (x86_64) | PyPI の wheel は CPU のみ | CUDA を使うなら後述のソースビルド |
+| DGX Spark (GB10 / aarch64) | PyPI の wheel は CPU のみ | CUDA を使うなら後述のソースビルド |
+
+モデルは whisper.cpp 用の **ggml 形式**（`ggml-large-v3.bin` 等、f16）を使います。
+初回実行時に HuggingFace の
+[`ggerganov/whisper.cpp`](https://huggingface.co/ggerganov/whisper.cpp) から
+`models/` 配下へ自動ダウンロードします（large-v3 は約 3.1GB）。
+
+- 置き場を変えるときは環境変数 `WHISPER_CPP_MODEL_DIR` にディレクトリを指定します。
+- プロキシやオフラインの環境では、別のマシンで落とした `.bin` をそのディレクトリに置けば
+  ダウンロードは走りません。ファイルのパスを直接指定することもできます
+  （`--whisper_model /path/to/ggml-large-v3.bin`）。
 
 - **Python**: 3.10 以上
 - **FFmpeg**: システムにインストールされていること（音声の前処理に使用）
@@ -45,18 +57,44 @@ uv pip install -r pyproject.toml
 ```
 
 `pyproject.toml` がプラットフォーム条件で依存を自動的に切り替えます
-（Mac: mlx-whisper + `audio-separator[cpu]` / Win・Linux: faster-whisper + `audio-separator[gpu]`）。
+（Mac: `audio-separator[cpu]` / Win・Linux: `audio-separator[gpu]`）。
+これだけで文字起こしは動きます（Mac は Metal、Windows / Linux は CPU）。
+
+### NVIDIA GPU で文字起こしする（whisper.cpp の CUDA ビルド）
+
+PyPI の `pywhispercpp` は CPU 専用ビルドです。NVIDIA GPU を使う場合は
+`GGML_CUDA=1` を付けてソースからビルドし直します（CUDA Toolkit が必要）。
+
+**Windows**
+
+```bat
+:: 前提: Visual Studio 2022 Build Tools（C++ デスクトップ開発）と CUDA Toolkit
+set GGML_CUDA=1
+uv pip install --no-cache --force-reinstall "git+https://github.com/absadiki/pywhispercpp"
+```
+
+**Linux (x86_64)**
+
+```bash
+GGML_CUDA=1 uv pip install --no-cache --force-reinstall \
+  "git+https://github.com/absadiki/pywhispercpp"
+```
+
+GPU が効いているかは、モデル読み込み時に whisper.cpp が出すログで分かります
+（`ggml_cuda_init: ...` や `found device: Apple M2` のような行）。確認したいときは一時的に
+`src/whisper_backends/backend.py` の `Model(...)` に
+`redirect_whispercpp_logs_to=sys.stdout` を渡してください。
 
 ### Windows（GPU）での追加セットアップ
 
-NVIDIA GPU で動かす場合、CUDA 対応版 PyTorch を別途入れてください（既定では CPU 版が入るため）。
+話者分離（pyannote）を GPU で動かす場合、CUDA 対応版 PyTorch を別途入れてください
+（既定では CPU 版が入るため）。
 
 ```bash
 uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
 ```
 
 - `cu124` は CUDA 12.4 向け。環境の CUDA バージョンに合わせて選択してください。
-- faster-whisper の CUDA 実行には cuDNN が必要です（多くの環境では PyTorch 同梱で動作）。
 - GPU が無い／認識されない場合は自動で CPU 実行へフォールバックします。
 - 話者分離（pyannote）・背景音除去（audio-separator）も CUDA を自動検出して使用します。
 
@@ -208,7 +246,7 @@ uv run python main.py 対象の会議録音.mp4
 | `--num_speakers` | 既知の総話者数（指定すると精度向上） | None（自動推定） |
 | `--hf_token` | Hugging Face トークン（`.env` より優先） | `.env` の値 |
 | `--embedding_model` | 話者照合に使うモデル | pyannote/embedding |
-| `--mlx_model` | Whisper モデルID | mlx-community/whisper-large-v3-mlx |
+| `--whisper_model` | Whisper モデルの品質、または ggml モデルファイル(.bin)のパス | large-v3 |
 | `--pyannote_model_id` | Diarization モデルID | pyannote/speaker-diarization-3.1 |
 
 ### 処理の仕組み（照合ロジック）
@@ -449,11 +487,12 @@ audio-diarization-transcript/
 │   │   ├── registry.py         #   音声特徴の登録ファイルの収集・照合器のキャッシュ
 │   │   ├── transcript.py       #   文字起こし結果 → CSV
 │   │   └── torch_compat.py     #   torch のバージョン差異の吸収
-│   ├── whisper_backends/       # 窓口1 の中身（Whisper 実装の切り替え）
-│   │   ├── backend.py          #   バックエンド選択
-│   │   ├── model_ids.py        #   モデルID の表記変換
+│   ├── whisper_backends/       # 窓口1 の中身（whisper.cpp による文字起こし）
+│   │   ├── backend.py          #   公開API（モデル読み込みと実行）
+│   │   ├── model_ids.py        #   モデル指定 → ggml モデル名
+│   │   ├── model_files.py      #   ggml モデルの置き場の解決
+│   │   ├── segments.py         #   セグメント時刻の正規化
 │   │   ├── hallucination.py    #   幻聴フレーズの除外
-│   │   ├── mlx.py / faster_whisper.py / transformers_backend.py
 │   ├── subtitle/               # 窓口3・4 の中身（対応付けのアルゴリズム）
 │   │   ├── loader.py           #   台本CSV / SRT の読み込み
 │   │   ├── ngram.py            #   テキスト正規化と N-gram 生成

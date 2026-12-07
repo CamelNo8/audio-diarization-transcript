@@ -273,9 +273,9 @@ class Test文字起こし:
         ("quality", "custom", "expected"),
         [
             ("medium", "", "medium"),
-            ("__custom__", "my/whisper", "my/whisper"),
-            ("__custom__", "", "mlx-community/whisper-large-v3-mlx"),
-            ("", "", "mlx-community/whisper-large-v3-mlx"),
+            ("__custom__", "/opt/ggml-large-v3.bin", "/opt/ggml-large-v3.bin"),
+            ("__custom__", "", "large-v3"),
+            ("", "", "large-v3"),
         ],
     )
     def test_Whisperモデルは品質指定とカスタム入力から決まる(
@@ -294,7 +294,7 @@ class Test文字起こし:
             data={"whisper_quality": quality, "whisper_custom_model": custom},
         )
 
-        assert 文字起こしをモックにする.last.kwargs["mlx_model_id"] == expected
+        assert 文字起こしをモックにする.last.kwargs["whisper_model_id"] == expected
 
     def test_保存先DB未選択で声紋をアップロードするとエラーになる(
         self,
