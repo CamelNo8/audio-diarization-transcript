@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: クラスタの品質判定と代表値の見直し</title>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+</head>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>クラスタの品質判定と代表値の見直し</h1>
+  <p class="meta">2026-12-14 ／ ステータス: <span class="status done">完了</span>（2026-12-15 Spark 実機で確認）</p>
+</header>
+
+<div class="banner info">
+  <h3>この仕様書でやる3件</h3>
+  <ol>
+    <li><strong>代表値を「最長区間1つ」から「外れ値を除いた重心」へ変える</strong> … クラスタ汚染の影響をいちばん大きく減らせる</li>
+    <li><strong>クラスタの品質を凝集度で判定し、アウトなら区間ごとに照合する</strong> … 棄却（Unknown）の能力を残す</li>
+    <li><strong>Unknown になった区間の候補距離をログCSVに残す</strong> … 原因調べ用</li>
+  </ol>
+</div>
+
+<h2>1. なぜやるか</h2>
+
+<p>いまの代表値は<strong>クラスタの中で最も長い区間1つ</strong>（<code>pick_representative_segment</code>）。
+クラスタに別の話者が混ざると（クラスタの汚染）、たまたま選ばれた1区間に全体の判定が引きずられる。</p>
+
+<p>2026-12-14 の実測では、SPEAKER_05（115区間・133.7秒）の代表区間が別人に寄ってしまい、
+<strong>本当は三上の 90 行に「井沢静江」が付いた</strong>。1区間の選択ミスが 90 行に波及した形。</p>
+
+<h2>2. 測ったこと（2026-12-14、Spark、転スラ第1話 15.1分）</h2>
+
+<p>話者分離の全区間（0.5秒以上の 289 区間）から埋め込みを抽出し、正解字幕と突き合わせた。
+「正解が分かる区間」116 個を同じ土俵として比較した。</p>
+
+<h3>2-1. 4方式の比較</h3>
+<table>
+  <tr><th>方式</th><th>正解</th><th>誤り</th><th>Unknown</th></tr>
+  <tr><td>1. クラスタ単位・最長区間（現行）</td><td>67 (58%)</td><td>16 (14%)</td><td>33 (28%)</td></tr>
+  <tr><td>2. クラスタ単位・外れ値除去後の重心</td><td class="verdict-ok">93 (80%)</td><td class="verdict-ng">23 (20%)</td><td>0 (0%)</td></tr>
+  <tr><td>3. 全部を区間ごとに照合</td><td>75 (65%)</td><td class="verdict-ok">13 (11%)</td><td>28 (24%)</td></tr>
+  <tr><td><strong>4. 凝集度ゲート（通過→重心／アウト→区間ごと）</strong></td><td><strong>88 (76%)</strong></td><td><strong>17 (15%)</strong></td><td><strong>11 (9%)</strong></td></tr>
+</table>
+
+<p>4方式とも現行（方式1）より良い。方式2 は正解がいちばん多いが <strong>Unknown が 0 件</strong>、
+つまり「分からない」と言えない。未登録話者が出てくる素材では必ず誰かの名前が付いてしまうので、
+修論の照合系としては棄却できないのが弱点になる。</p>
+
+<p><strong>方式4（指示された設計）を採る。</strong>正解率は方式2に近く、棄却の能力を残せる。</p>
+
+<h3>2-2. 代表値の選び方（クラスタ単位での比較）</h3>
+<table>
+  <tr><th>方式</th><th>7クラスタ中の正解</th><th>最近傍の平均距離</th></tr>
+  <tr><td>最長区間（現行）</td><td>5</td><td>0.327</td></tr>
+  <tr><td>medoid（最も中心に近い<em>実在の</em>区間）</td><td>6</td><td>0.244</td></tr>
+  <tr><td>重心</td><td>6</td><td>0.148</td></tr>
+  <tr><td><strong>外れ値除去後の重心</strong></td><td><strong>6</strong></td><td><strong>0.145</strong></td></tr>
+</table>
+
+<p>問題の SPEAKER_05 では、最長区間だと「井沢静江 0.673（誤り）」、重心だと「三上 0.132（正解）」。
+2位との差も +0.109 → +0.574 と明瞭になる。</p>
+
+<div class="banner note">
+  <h3>「選ぶ」ではなく「作る」ことになる点</h3>
+  <p>ご指示は「今あるクラスタの中から最もこれらしい特徴データを<strong>選ぶ</strong>」だったが、
+  重心は実在の区間ではなく平均して<strong>作る</strong>値。実在の区間から選ぶなら medoid になる。</p>
+  <p>両方とも 7クラスタ中6つ正解で差はないが、距離は重心のほうが明らかに近い（平均 0.244 → 0.145）。
+  <strong>重心を推す</strong>。理由は、代表を1区間に委ねる限り「たまたまその区間が悪かった」事故が残るため。
+  medoid にしたい場合は言ってください（実装の差は数行）。</p>
+</div>
+
+<h3>2-3. 凝集度の分布</h3>
+<p>凝集度 = クラスタ内の各区間と重心とのコサイン距離の<strong>中央値</strong>。小さいほど固まっている。</p>
+<table>
+  <tr><th>クラスタ</th><th>区間</th><th>秒</th><th>凝集度</th><th>Q1</th><th>Q3</th><th>1.5IQR外れ値</th><th>正解</th></tr>
+  <tr><td>SPEAKER_00</td><td>59</td><td>112.2</td><td>0.337</td><td>0.241</td><td>0.474</td><td>2</td><td>大賢者</td></tr>
+  <tr><td>SPEAKER_01</td><td>6</td><td>10.9</td><td>0.307</td><td>0.244</td><td>0.368</td><td>0</td><td>沢渡</td></tr>
+  <tr><td>SPEAKER_02</td><td>8</td><td>11.4</td><td>0.332</td><td>0.243</td><td>0.407</td><td>1</td><td>スライム</td></tr>
+  <tr><td>SPEAKER_03</td><td>69</td><td>134.9</td><td>0.316</td><td>0.249</td><td>0.495</td><td>2</td><td>スライム</td></tr>
+  <tr><td>SPEAKER_04</td><td>9</td><td>13.9</td><td>0.347</td><td>0.249</td><td>0.490</td><td>0</td><td>田村</td></tr>
+  <tr><td><strong>SPEAKER_05</strong></td><td>115</td><td>133.7</td><td class="verdict-ng"><strong>0.467</strong></td><td>0.372</td><td>0.573</td><td>1</td><td>三上</td></tr>
+  <tr><td>SPEAKER_06</td><td>23</td><td>38.4</td><td>0.346</td><td>0.291</td><td>0.491</td><td>0</td><td>ヴェルドラ</td></tr>
+</table>
+<p>正常なクラスタが 0.307〜0.347 に固まり、SPEAKER_05 だけ 0.467。<strong>0.40 で線を引けば分かれる。</strong></p>
+
+<h3>2-4. SPEAKER_05 の中身</h3>
+<p>115 区間を1個ずつ照合した最近傍の内訳: <strong>三上 102 / 井沢静江 11 / 田村 1 / ヴェルドラ 1</strong>。
+正解字幕で判明する 33 区間の内訳は <strong>三上 26 / 田村 7</strong>。</p>
+<p>つまりこのクラスタは「複数話者の大量混入」ではなく、<strong>三上の声色の幅が広い（心の声・叫び・通常会話）ところへ
+田村が少し混ざった</strong>もの。凝集度が低い＝汚染とは限らないという証拠になる。
+それでも区間ごとに照合すれば、混ざった田村の分を分離できる。</p>
+
+<h3>2-5. 追加でかかる時間</h3>
+<p>289 区間の埋め込み抽出に <strong>15.5 秒</strong>（1区間 53ミリ秒、GB10）。
+話者分離や Whisper に比べれば誤差の範囲なので、常に全区間を抽出する。</p>
+
+<h2>3. 決める基準値</h2>
+<table>
+  <tr><th>定数</th><th>値</th><th>根拠</th></tr>
+  <tr><td><code>MIN_EMBEDDING_SEGMENT_SEC</code></td><td>0.5</td><td>これより短い区間は埋め込みが暴れるので抽出しない</td></tr>
+  <tr><td><code>CLUSTER_COHESION_LIMIT</code></td><td>0.40</td><td>2-3 の実測（正常 0.307〜0.347 ／ 問題 0.467）の間</td></tr>
+  <tr><td><code>CLUSTER_MIN_SEGMENTS</code></td><td>3</td><td>これ未満は凝集度によらず区間ごとに照合する。<strong>未検証</strong>（今回の材料は最少でも6区間だった）</td></tr>
+  <tr><td>外れ値判定</td><td>1.5IQR</td><td>Q3 + 1.5 × (Q3 − Q1) より遠い区間を重心計算から外す</td></tr>
+</table>
+
+<div class="banner warn">
+  <h3>外れ値除去（1.5IQR）はほとんど効いていない</h3>
+  <p>各クラスタで外れ値と判定されたのは 0〜2 個だけで、重心（平均距離 0.148）と
+  外れ値除去後の重心（0.145）に差がほぼない。<strong>入れても害はないが、「1.5IQR を入れたから良くなった」とは言えない。</strong>
+  ご指示なので実装するが、効果の大きさは正直に報告しておく。</p>
+</div>
+
+<h2>4. 判定の流れ</h2>
+<pre><code>各クラスタについて:
+  1. 0.5秒以上の区間すべてから埋め込みを抽出
+  2. 重心を求め、各区間との距離の中央値 = 凝集度 を出す
+  3. ゲート判定
+       凝集度 &lt;= 0.40                                   → 通過
+       区間数 &lt; 3 かつ 凝集度 &lt;= 0.35                     → 通過（例外: 少数だが固まっている）
+       それ以外                                          → アウト
+  4a. 通過 → 1.5IQR で外れ値を除いた重心を代表値にして、クラスタ単位で照合
+  4b. アウト → 区間を1個ずつ照合
+        しきい値以下なら最近傍の名前、超えたら Unknown</code></pre>
+
+<p>アウトになったクラスタでは、<strong>区間ごとに違う話者名が付くことを認める</strong>（確認ずみの方針）。
+凝集度が低いということは「クラスタ内同一話者」という前提が崩れているので、
+クラスタ単位の割り当てを続ける根拠がないため。</p>
+
+<h2>5. ログCSV（原因調べ用）</h2>
+<p><code>logs/</code> に <code>unknown_segments.csv</code> を増やす。<code>logs/</code> は spark_logs への回収対象なので自動で含まれる。</p>
+<table>
+  <tr><th>列</th><th>内容</th></tr>
+  <tr><td><code>cluster_label</code></td><td>どのクラスタの区間か</td></tr>
+  <tr><td><code>start</code> / <code>end</code></td><td>区間の時刻（音声を聞き返すため）</td></tr>
+  <tr><td><code>duration</code></td><td>区間の長さ（短さが原因かを見るため）</td></tr>
+  <tr><td><code>nearest</code> / <code>nearest_distance</code></td><td>しきい値は超えたが最も近かった登録話者と距離</td></tr>
+  <tr><td><code>margin</code></td><td>2位との差（小さい＝全員から等しく遠い＝未登録話者の疑い）</td></tr>
+  <tr><td>登録話者名ごとの列</td><td>全登録話者との距離</td></tr>
+</table>
+<p>1行 = 1区間（確認ずみ）。今回の材料だと最大 289 行。</p>
+
+<div class="banner note">
+  <h3>この仕様書でやらないこと</h3>
+  <ul>
+    <li><strong>声色の変化を別データとして登録する案</strong> … 指示どおり対象外。</li>
+    <li><strong>マージン判定</strong> … 「2位と十分離れている時だけ採用」は別件。</li>
+    <li><strong>しきい値の再調整</strong> … 0.6 のまま。方式が変わると適正値も動くので、実装後に測り直す。</li>
+  </ul>
+</div>
+
+<h2>6. 実装の分け方</h2>
+<p>規約の「1機能1ファイル」に沿って、既存の <code>src/diarization/clusters.py</code> を太らせず新しい部品に分ける。</p>
+<table>
+  <tr><th>ファイル</th><th>役割</th><th>入力 → 出力</th></tr>
+  <tr><td><code>src/diarization/cluster_cohesion.py</code>（新規）</td><td>凝集度の計算とゲート判定</td><td>埋め込みの集まり → 凝集度・通過/アウト</td></tr>
+  <tr><td><code>src/diarization/representative.py</code>（新規）</td><td>外れ値を除いた重心を作る</td><td>埋め込みの集まり → 代表ベクトル</td></tr>
+  <tr><td><code>src/diarization/segment_identify.py</code>（新規）</td><td>区間ごとの照合</td><td>埋め込み＋照合器 → 区間ごとの話者名</td></tr>
+  <tr><td><code>src/diarization/unknown_log.py</code>（新規）</td><td>Unknown 区間のログCSV</td><td>区間と距離 → CSV</td></tr>
+  <tr><td><code>src/diarization/clusters.py</code>（改修）</td><td>上の部品を組み合わせる</td><td>—</td></tr>
+  <tr><td><code>src/config.py</code>（改修）</td><td>3章の定数</td><td>—</td></tr>
+</table>
+
+<h2>7. テスト方針</h2>
+<p>凝集度・外れ値除去・ゲート判定・区間ごと照合は<strong>どれも純粋な計算</strong>（入力はベクトルの集まり、出力は数値や名前）なので、
+モデルを動かさずにテストできる。TDD で書く。</p>
+<table>
+  <tr><th>対象</th><th>正常系</th><th>境界値</th><th>異常系</th></tr>
+  <tr><td>凝集度</td><td>固まった集まりは小さい値</td><td>1区間だけ／全部同一ベクトル（0になる）</td><td>空の集まり</td></tr>
+  <tr><td>ゲート判定</td><td>0.40 をまたぐ値</td><td>ちょうど 0.40／区間数ちょうど 3</td><td>—</td></tr>
+  <tr><td>外れ値除去</td><td>遠い1本が除かれる</td><td>区間 3 個以下（四分位が出せない）</td><td>全部外れ値</td></tr>
+  <tr><td>区間ごと照合</td><td>しきい値内は名前、外は Unknown</td><td>ちょうどしきい値</td><td>登録話者ゼロ</td></tr>
+  <tr><td>Unknown ログ</td><td>列と行が揃う</td><td>Unknown が 0 件</td><td>書き込み失敗</td></tr>
+</table>
+
+<h2>7-2. 実装中に決めたこと（当初案からの変更）</h2>
+
+<h3>(1) 1.5IQR で除去した区間も、区間ごとに照合し直す</h3>
+<p>当初案は「外れ値を重心の計算から外す」だけだった。これだと外した区間にクラスタの名前が
+そのまま付いてしまい、<strong>汚染を疑って外したのに、その汚染したラベルを配る</strong>ことになる。
+<code>split_by_outlier()</code> で位置を呼び出し元に返し、外れ値だけ区間ごとに照合し直すようにした。</p>
+
+<h3>(2) 区間数が少ないクラスタの例外を廃止した</h3>
+<p>当初案では「凝集度が高くかつ区間数が少ない」ものを例外的に通す予定だったが、
+区間が少ないと凝集度そのものが当てにならないため、凝集度によらず区間ごとに照合することにした。
+これに伴い <code>CLUSTER_STRICT_COHESION</code> は削除した。</p>
+
+<h3>(3) 不明な区間は1つの Unknown ラベルを共有する</h3>
+<p>最初の実機確認で、区間ごとの照合が <strong>36区間に36個の <code>Unknown_NN</code></strong> を
+振ってしまうことが判明した（<code>Unknown_03</code>〜<code>Unknown_38</code>）。
+ひとまとまりの声が「別々の話者が何十人もいる」ように見えるため、
+採番しない <code>match_within_threshold()</code> を <code>SpeakerIdentifier</code> に切り出し、
+1回の照合につき1つだけ採番して使い回すようにした。</p>
+
+<h2>7-3. 実機での確認結果（2026-12-15, Spark）</h2>
+
+<p>転スラ第1話（15.1分）／声紋DB <code>voice_databases/転スラ</code>（8名）／しきい値 0.6。
+正解字幕 <code>~/Desktop/転スラ_正解字幕.csv</code> と時刻の重なりで突き合わせ、
+同じスクリプトで従来方式とも比較した。</p>
+
+<table>
+  <tr><th>方式</th><th>正解</th><th>誤り</th><th>Unknown</th></tr>
+  <tr><td>従来（クラスタ内で最も長い区間1つ）</td><td>66 (59.5%)</td><td>44 (39.6%)</td><td>1 (0.9%)</td></tr>
+  <tr><td><strong>凝集度ゲート（今回の実装）</strong></td><td><strong>85 (76.6%)</strong></td><td><strong>14 (12.6%)</strong></td><td><strong>12 (10.8%)</strong></td></tr>
+</table>
+<p class="note">対応づいた字幕 111件が母数（正解字幕と重ならない 134件は除外）。
+事前の見積もり（正解76% / 誤り15% / Unknown 9%）とほぼ一致し、誤りは見積もりより 2.4ポイント少なかった。</p>
+
+<h3>クラスタごとの判定</h3>
+<table>
+  <tr><th>クラスタ</th><th>区間数</th><th>凝集度</th><th>判定</th><th>結果</th><th>距離</th><th>外れ値</th></tr>
+  <tr><td>SPEAKER_00</td><td>59</td><td>0.337</td><td>クラスタ単位</td><td>大賢者</td><td>0.103</td><td>2</td></tr>
+  <tr><td>SPEAKER_01</td><td>6</td><td>0.307</td><td>クラスタ単位</td><td>沢渡</td><td>0.122</td><td>0</td></tr>
+  <tr><td>SPEAKER_02</td><td>8</td><td>0.332</td><td>クラスタ単位</td><td>井沢静江 <strong>(誤)</strong></td><td>0.294</td><td>1</td></tr>
+  <tr><td>SPEAKER_03</td><td>69</td><td>0.316</td><td>クラスタ単位</td><td>スライム</td><td>0.139</td><td>2</td></tr>
+  <tr><td>SPEAKER_04</td><td>9</td><td>0.347</td><td>クラスタ単位</td><td>田村</td><td>0.096</td><td>0</td></tr>
+  <tr><td><strong>SPEAKER_05</strong></td><td>115</td><td><strong>0.467</strong></td><td><strong>区間ごと</strong></td><td>三上 75 / 井沢静江 4 / Unknown 36</td><td>—</td><td>—</td></tr>
+  <tr><td>SPEAKER_06</td><td>23</td><td>0.346</td><td>クラスタ単位</td><td>ヴェルドラ</td><td>0.134</td><td>0</td></tr>
+</table>
+
+<p>凝集度は正常なクラスタが 0.307〜0.347 に収まり、SPEAKER_05 だけが 0.467。
+<strong>0.40 という線は実測どおり機能した。</strong>
+外れ値として除かれたのは 59区間中2件・69区間中2件・8区間中1件で、1.5IQR の効き目はごく小さい。</p>
+
+<h3>残った誤りの内訳</h3>
+<table>
+  <tr><th>正解 → 出力</th><th>件数</th></tr>
+  <tr><td>スライム → 大賢者</td><td>6</td></tr>
+  <tr><td>スライム → ヴェルドラ</td><td>2</td></tr>
+  <tr><td>スライム → 沢渡</td><td>2</td></tr>
+  <tr><td>その他（1件ずつ）</td><td>4</td></tr>
+</table>
+<p class="note">「スライム」の誤りが大半で、これは話者分離が心の声とナレーションを
+別クラスタに分けていることに由来する。SPEAKER_02 の誤り（正解スライム → 井沢静江 0.294）は
+凝集度 0.332 でゲートを通ってしまうため、今回の仕組みでは救えない。</p>
+
+<h2>8. ToDo</h2>
+
+<div class="phase">
+  <h3>フェーズ1: 計算部品（モデル不要・TDD）</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>1</td><td><code>src/config.py</code> に3章の定数を足す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2</td><td><code>cluster_cohesion.py</code> … 凝集度とゲート判定（先にテスト）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3</td><td><code>representative.py</code> … 1.5IQR 除去後の重心（先にテスト）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>4</td><td><code>segment_identify.py</code> … 区間ごとの照合（先にテスト）</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>フェーズ2: 組み込みとログ</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>5</td><td><code>clusters.py</code> を全区間抽出＋ゲート分岐に改修</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>6</td><td><code>unknown_log.py</code> … Unknown 区間のログCSV（先にテスト）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7</td><td>区間ごとに話者名が変わる場合の字幕出力を通す</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>フェーズ3: 仕上げ</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>8</td><td>既存テスト全件（654件）と <code>ruff</code> を通す</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>9</td><td>README を更新（新しいログCSVと判定の流れ）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>10</td><td>Spark 実機で転スラ第1話を流し、2-1 の表の数字を再現する</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>11</td><td>方式が変わったのでしきい値 0.6 を測り直す</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<h2>9. 論文での説明の仕方</h2>
+<p>「分離結果を上書きしている」ではなく「<strong>仮定が成り立つかを検証して、粒度を切り替えている</strong>」という立て方にする。</p>
+<ol>
+  <li><strong>置いている仮定を明示する</strong> … 「クラスタ内同一話者仮定」。従来手法はこれを検証せずに受け入れるため、
+  汚染したクラスタの全発話が同一の誤ラベルを受け取る（今回 90 行）。</li>
+  <li><strong>2段構えとして書く</strong> … 第1段=クラスタ単位の割り当て、検証=凝集度による仮定の検定、
+  第2段=棄却されたクラスタのみ区間単位。区間ごとに名前が混ざるのは破綻ではなく設計意図になる。</li>
+  <li><strong>用語の対応</strong> … 凝集度はクラスタ純度 (cluster purity) の代理指標、
+  第2段行きは speaker confusion の疑い、しきい値超過は棄却 (rejection)。</li>
+  <li><strong>評価は3つに分けて報告</strong> … クラスタ純度／話者ラベル正解率／Unknown 率。
+  「分離が悪いのか照合が悪いのか」を切り分けられる。</li>
+  <li><strong>限界も書く</strong> … 分離区間は平均 0.85〜1.68 秒と短く、最短長 0.5 秒での足切りが必須。
+  足切りした区間の扱いには恣意性が残る。</li>
+</ol>
+
+<footer class="page">
+  前提: <code>docs/specs/archive/2026-12-14_話者照合モデルの一本化.html</code>（照合モデルの一本化としきい値 0.6）
+</footer>
+
+</div>
+</body>
+</html>
