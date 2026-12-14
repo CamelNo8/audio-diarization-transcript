@@ -76,11 +76,16 @@ TARGET_CHANNELS = 1
 # ===================================================================
 # 話者分離・話者照合
 # ===================================================================
-#: 同一話者と判定するコサイン距離の既定閾値
-DEFAULT_SPEAKER_THRESHOLD = 0.5
+#: 同一話者と判定するコサイン距離の既定閾値。
+#: DEFAULT_DIARIZATION_MODEL が内部のクラスタリングで使う閾値（0.7045）に合わせた値。
+#: 下げるほど Unknown が増え、上げるほど別人を同一話者と誤判定しやすくなる。
+DEFAULT_SPEAKER_THRESHOLD = 0.7
 
-#: 話者エンベディング抽出モデル
-DEFAULT_EMBEDDING_MODEL = "pyannote/embedding"
+#: 話者エンベディング抽出モデル。
+#: DEFAULT_DIARIZATION_MODEL が内部のクラスタリングで使っているモデルと同じものを
+#: 指定し、「分離が同一話者とみなす基準」と「照合が同一話者と判定する基準」を
+#: 揃えている。
+DEFAULT_EMBEDDING_MODEL = "pyannote/wespeaker-voxceleb-resnet34-LM"
 
 #: 話者分離（ダイアライゼーション）パイプライン
 DEFAULT_DIARIZATION_MODEL = "pyannote/speaker-diarization-3.1"

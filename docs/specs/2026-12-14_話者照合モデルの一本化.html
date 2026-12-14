@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 話者照合モデルの一本化（wespeaker）</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>話者照合モデルの一本化（wespeaker-voxceleb-resnet34-LM）</h1>
+  <p class="meta">2026-12-14 ／ ステータス: <span class="status doing">実装完了・Spark 実機確認待ち（ToDo 5・6 が未完了）</span></p>
+</header>
+
+<div class="banner info">
+  <h3>ひとことで言うと</h3>
+  <p>話者分離と話者照合で別々のモデルを使っていたのを、<strong>分離が内部で使っているのと同じ <code>pyannote/wespeaker-voxceleb-resnet34-LM</code> に揃える</strong>。あわせて既定のしきい値を 0.5 → 0.7 に上げる。</p>
+</div>
+
+<h2>1. なぜやるか</h2>
+
+<h3>1-1. 今の状態</h3>
+<table>
+  <tr><th>役割</th><th>モデル</th><th>定義</th></tr>
+  <tr><td>話者分離（誰がいつ話したか区切る）</td><td><code>pyannote/speaker-diarization-3.1</code></td><td><code>src/config.py</code> <code>DEFAULT_DIARIZATION_MODEL</code></td></tr>
+  <tr><td>話者照合（声紋DBと照らし合わせる）</td><td><code>pyannote/embedding</code></td><td><code>src/config.py</code> <code>DEFAULT_EMBEDDING_MODEL</code></td></tr>
+</table>
+
+<p><code>speaker-diarization-3.1</code> は、内部のクラスタリングで <code>pyannote/wespeaker-voxceleb-resnet34-LM</code> という<strong>別の</strong>埋め込みモデルを使っている。つまり「分離が同一話者とみなす基準」と「照合が同一話者と判定する基準」が食い違ったまま動いていた。</p>
+
+<h3>1-2. 事前調査（2026-12-14 実測）</h3>
+<p>登録音声7人ぶん（<code>voice_databases/転生したらスライムだった件/</code>）で、別人どうしのコサイン距離を両モデルで測った。</p>
+<table>
+  <tr><th>モデル</th><th>次元</th><th>別人どうし 最小</th><th>平均</th><th>最大</th></tr>
+  <tr><td><code>pyannote/embedding</code></td><td>512</td><td>0.697</td><td>0.912</td><td>1.053</td></tr>
+  <tr><td><code>wespeaker-voxceleb-resnet34-LM</code></td><td>256</td><td>0.578</td><td>0.877</td><td>1.112</td></tr>
+</table>
+<p>分離能力そのものは<strong>ほぼ変わらない</strong>（先生の調査結果と一致）。スコアの差ではなく、下の3点を理由に一本化する。</p>
+
+<h3>1-3. wespeaker を選ぶ理由</h3>
+<ol>
+  <li><strong>分離と基準が揃う</strong> … <code>speaker-diarization-3.1</code> が内部で使っているモデルと同じになる。クラスタを作った基準とそれを照合する基準が一致する。</li>
+  <li><strong>旧世代モデルから脱する</strong> … <code>pyannote/embedding</code> はロードのたびに「pyannote.audio 0.0.1 / torch 1.8.1 時代のモデル」という警告が出る（2020年公開）。wespeaker は出ない。</li>
+  <li><strong>VoxCeleb ベンチマークで等誤り率が1桁小さい</strong>（公称値）。</li>
+</ol>
+
+<div class="banner note">
+  <h3>この仕様書でやらないこと</h3>
+  <ul>
+    <li><strong>モデルのインスタンス共有</strong> … 分離パイプラインが持っている埋め込みモデルを照合側でも使い回せば GPU のロードが1回で済むが、pyannote の内部構造に依存して 3.x / 4.x で壊れやすい。モデル名を揃えるところまでにする（YAGNI）。</li>
+    <li><strong>マージン判定の追加</strong> … 「1位が十分近く、かつ2位と十分離れている時だけ採用」は別件として残す。</li>
+    <li><strong>古い埋め込みキャッシュの削除</strong> … <code>embedding_cache/pyannote_embedding__trim0.5__v1/</code> は残す（名前空間がモデル名を含むので新旧は自動で分かれる）。</li>
+  </ul>
+</div>
+
+<h2>2. 変えるもの</h2>
+
+<h3>2-1. 既定値（src/config.py）</h3>
+<table>
+  <tr><th>定数</th><th>変更前</th><th>変更後</th></tr>
+  <tr><td><code>DEFAULT_EMBEDDING_MODEL</code></td><td><code>pyannote/embedding</code></td><td><code>pyannote/wespeaker-voxceleb-resnet34-LM</code></td></tr>
+  <tr><td><code>DEFAULT_SPEAKER_THRESHOLD</code></td><td><code>0.5</code></td><td><code>0.7</code></td></tr>
+</table>
+<p>しきい値を上げるのは、<code>speaker-diarization-3.1</code> が wespeaker に使っているクラスタリング閾値（0.7045）に合わせるため。Unknown に落ちる数が減る。</p>
+
+<div class="banner warn">
+  <h3>しきい値 0.7 で起きうること</h3>
+  <p>実測で <code>スライム ⇔ 三上と子どものような声</code> が 0.578、<code>三上と子どものような声 ⇔ 沢渡</code> が 0.611 だった。<strong>この組み合わせは 0.7 では同一話者と誤判定される。</strong>Step 1 の詳細設定からしきい値は実行ごとに変えられるので、評価実験で誤りが目立つ場合はそこで下げる。</p>
+</div>
+
+<h3>2-2. 一緒に直すもの</h3>
+<table>
+  <tr><th>ファイル</th><th>箇所</th><th>内容</th></tr>
+  <tr><td><code>templates/step1.html</code></td><td>134-135行, 122-123行</td><td>詳細設定の初期値（モデル名・しきい値）</td></tr>
+  <tr><td><code>README.md</code></td><td>8, 252, 255, 264行</td><td>概要・CLI引数表・処理の流れに出てくるモデル名としきい値</td></tr>
+</table>
+
+<h3>2-3. コードの振る舞いは変えない</h3>
+<p><code>identify_speaker_with_distances()</code>（採用判定）、<code>_normalize_embedding()</code>（L2正規化）、埋め込みキャッシュの仕組みはそのまま。キャッシュの名前空間はモデル名を含むので、差し替えれば自動で別フォルダになる。</p>
+
+<h2>3. テスト方針</h2>
+<p>これは<strong>定数とドキュメントだけの変更</strong>なので、コーディング規約 1.5 に従い新規テストは書かない（理由: 判定ロジックも入出力の形も変わらないため、既存の <code>tests/test_speaker_identifier.py</code> がそのまま有効）。</p>
+<p>代わりに次の2点を実測で確かめる。</p>
+<ol>
+  <li>既存テスト全件（458件）＋ <code>ruff</code> が通ること</li>
+  <li>Spark（pyannote 4.0.5）で新モデルが実際にロードできること … Mac（3.4.0）では 2026-12-14 に確認済み</li>
+</ol>
+
+<h2>3-2. 実装後の動作確認（2026-12-14）</h2>
+<p>既存テスト <strong>654件 全通過</strong>、<code>ruff check</code> 通過（テスト件数は 458 件から増えていた）。
+さらに既定値のまま登録音声7人ぶんを照合にかけ、自分自身に当たるか確かめた。</p>
+<table>
+  <tr><th>登録話者</th><th>音声長</th><th>新（wespeaker / 0.7）</th><th>旧（embedding / 0.5）</th></tr>
+  <tr><td>スライム</td><td>1.87秒</td><td class="verdict-ok">OK 0.225</td><td class="verdict-ok">OK 0.258</td></tr>
+  <tr><td>三上</td><td>2.40秒</td><td class="verdict-ok">OK 0.141</td><td class="verdict-ok">OK 0.259</td></tr>
+  <tr><td>三上と子どものような声</td><td>3.01秒</td><td class="verdict-ok">OK 0.091</td><td class="verdict-ok">OK 0.142</td></tr>
+  <tr><td>井沢静江</td><td>1.17秒</td><td class="verdict-ok">OK 0.000</td><td class="verdict-ok">OK 0.000</td></tr>
+  <tr><td>大賢者</td><td>1.00秒</td><td class="verdict-ok">OK 0.000</td><td class="verdict-ok">OK 0.000</td></tr>
+  <tr><td>沢渡</td><td>1.96秒</td><td class="verdict-ok">OK 0.504</td><td class="verdict-ok">OK 0.356</td></tr>
+  <tr><td>田村</td><td>1.76秒</td><td class="verdict-ng">NG 0.801</td><td class="verdict-ng">NG 0.821</td></tr>
+</table>
+<p>井沢静江・大賢者が距離 0.000 なのは、音声が短すぎてトリミングがスキップされ、登録時とまったく同じ音声を照合したため。</p>
+
+<div class="banner warn">
+  <h3>田村が自分自身に当たらない（新旧どちらでも）</h3>
+  <p>原因はモデルではなく<strong>登録音声の短さ</strong>。1.76秒から前後 0.5 秒ずつ落とすと 0.76 秒しか残らず、
+  登録側の特徴量が安定しない。旧モデルでも 0.821 で外れていたので<strong>今回の変更による後退ではない</strong>（新モデルのほうがわずかに近い）。
+  根本的には登録音声を長く録り直す必要がある。</p>
+</div>
+
+<h2>4. ToDo</h2>
+
+<div class="phase">
+  <h3>フェーズ1: 差し替え</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>1</td><td><code>src/config.py</code> の2定数を変更（コメントに選定理由を残す）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>2</td><td><code>templates/step1.html</code> の初期値を変更</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>3</td><td><code>README.md</code> の4箇所を更新</td><td><span class="status done">完了</span></td></tr>
+  </table>
+</div>
+
+<div class="phase">
+  <h3>フェーズ2: 確認</h3>
+  <table>
+    <tr><th>#</th><th>やること</th><th>状態</th></tr>
+    <tr><td>4</td><td>既存テスト全件と <code>ruff</code> を通す（出力を提示）</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>5</td><td>Spark 実機で新モデルのロードと照合を確認（学内ネットに戻ってから）</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>6</td><td>評価実験で <code>speaker_distances.csv</code> を見て、しきい値 0.7 の妥当性を確かめる</td><td><span class="status todo">未着手</span></td></tr>
+  </table>
+</div>
+
+<footer class="page">
+  関連: <code>docs/specs/2026-12-08_字幕の時刻ずれ対策とログCSV.html</code>（ToDo 11b が未完了）
+</footer>
+
+</div>
+</body>
+</html>
