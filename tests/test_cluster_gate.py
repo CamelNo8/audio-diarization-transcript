@@ -1,0 +1,264 @@
+"""クラスタの品質判定による分岐（クラスタ単位 ⇔ 区間ごと）のテスト。
+
+pyannote は呼ばず、波形の切り出しと埋め込み抽出はモックに差し替える。
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from pyannote.core import Annotation, Segment
+
+from src.common.vectors import to_unit_vector
+from src.diarization import clusters
+from src.diarization.clusters import ClusterAssignments
+
+
+def _方向(度: float) -> np.ndarray:
+    radian = np.deg2rad(度)
+    return to_unit_vector(np.array([np.cos(radian), np.sin(radian)], dtype=np.float32))
+
+
+class _擬似照合器:
+    """代表値・区間ごとのどちらで呼ばれたかを記録する照合器。"""
+
+    def __init__(self, 判定):
+        self.判定 = 判定
+        self.calls: list[np.ndarray] = []
+        self._unknown = 0
+
+    def get_embedding_from_waveform(self, waveform, sample_rate):
+        return waveform
+
+    def identify_speaker_with_distances(self, embedding):
+        self.calls.append(embedding)
+        return self.判定(embedding)
+
+    def _next_unknown_name(self):
+        self._unknown += 1
+        return f"Unknown_{self._unknown:02d}"
+
+
+def _分離結果(区間ごとのクラスタ: list[tuple[float, float, str]]) -> Annotation:
+    annotation = Annotation()
+    for start, end, cluster_id in 区間ごとのクラスタ:
+        annotation[Segment(start, end)] = cluster_id
+    return annotation
+
+
+@pytest.fixture
+def 波形を向きにする(monkeypatch):
+    """区間の開始秒を「度」とみなした単位ベクトルを波形として返す。"""
+
+    class _擬似Audio:
+        def crop(self, path, segment, mode=None):
+            return _方向(segment.start), 16000
+
+    monkeypatch.setattr(clusters, "Audio", _擬似Audio)
+
+
+class Test凝集度による分岐:
+    def test_固まったクラスタはクラスタ単位で1回だけ照合される(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 2.0, "A"), (1.0, 3.0, "A"), (2.0, 4.0, "A")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert len(照合器.calls) == 1
+        assert assignments.speaker_mapping["A"] == "三上"
+        assert assignments.segment_assignments.get("A") is None
+
+    def test_散らばったクラスタは区間ごとに照合される(self, 波形を向きにする, tmp_path):
+        # 0度・80度・160度 → 凝集度が上限を超える
+        diarization = _分離結果(
+            [(0.0, 2.0, "B"), (80.0, 82.0, "B"), (160.0, 162.0, "B")]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert len(照合器.calls) == 3
+        assert len(assignments.segment_assignments["B"]) == 3
+
+    def test_凝集度がマッピングに記録される(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果([(0.0, 2.0, "A"), (1.0, 3.0, "A"), (2.0, 4.0, "A")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        # 0度・1度・2度 とほぼ同じ向きなので、凝集度はごく小さい値になる
+        assert 0.0 <= assignments.cohesion_mapping["A"] < 0.01
+
+    def test_短すぎる区間は埋め込み抽出から外れる(self, 波形を向きにする, tmp_path):
+        # 0.2秒 は MIN_EMBEDDING_SEGMENT_SEC 未満
+        diarization = _分離結果([(0.0, 2.0, "A"), (10.0, 10.2, "A"), (20.0, 22.0, "A")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.embedding_counts["A"] == 2
+
+    def test_全区間が短すぎても最長区間で照合して続行する(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 0.2, "A"), (10.0, 10.3, "A")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.speaker_mapping["A"] == "三上"
+
+
+class Test区間ごとの話者名の引き当て:
+    def test_区間ごとの割り当てがあれば時刻で引ける(self):
+        from src.diarization.segment_identify import SegmentAssignment
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("B", "三上", None, None)
+        assignments.set_segment_assignments(
+            "B",
+            [
+                SegmentAssignment(0.0, 2.0, "三上", "三上", 0.1, {"三上": 0.1}),
+                SegmentAssignment(5.0, 7.0, "田村", "田村", 0.2, {"田村": 0.2}),
+            ],
+        )
+
+        assert assignments.speaker_at("B", 5.2, 6.0)[0] == "田村"
+
+    def test_区間ごとの割り当てが無ければクラスタの名前を返す(self):
+        assignments = ClusterAssignments()
+        assignments.set_speaker("A", "大賢者", 0.2, {"大賢者": 0.2})
+
+        assert assignments.speaker_at("A", 1.0, 2.0)[0] == "大賢者"
+
+    def test_どの区間とも重ならなければクラスタの名前を返す(self):
+        from src.diarization.segment_identify import SegmentAssignment
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("B", "三上", None, None)
+        assignments.set_segment_assignments(
+            "B", [SegmentAssignment(0.0, 2.0, "田村", "田村", 0.2, {"田村": 0.2})]
+        )
+
+        assert assignments.speaker_at("B", 50.0, 51.0)[0] == "三上"
+
+    def test_最も長く重なる区間の名前が選ばれる(self):
+        from src.diarization.segment_identify import SegmentAssignment
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("B", "三上", None, None)
+        assignments.set_segment_assignments(
+            "B",
+            [
+                SegmentAssignment(0.0, 5.0, "三上", "三上", 0.1, {"三上": 0.1}),
+                SegmentAssignment(5.0, 6.0, "田村", "田村", 0.2, {"田村": 0.2}),
+            ],
+        )
+
+        # 4.0〜5.5 は 三上 の区間と1.0秒、田村 の区間と0.5秒 重なる
+        assert assignments.speaker_at("B", 4.0, 5.5)[0] == "三上"
+
+
+class Test外れ値区間の個別照合:
+    """1.5IQR で重心から外した区間は、クラスタ名を配らず個別に照合し直す。"""
+
+    def test_通過クラスタでも外れ値区間は個別に照合される(
+        self, 波形を向きにする, tmp_path
+    ):
+        # 0〜8度に5本、170度に1本 → 凝集度は低くないが170度が外れ値になる
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "A"),
+                (2.0, 4.0, "A"),
+                (4.0, 6.0, "A"),
+                (6.0, 8.0, "A"),
+                (8.0, 10.0, "A"),
+                (170.0, 172.0, "A"),
+            ]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        # 代表値で1回 ＋ 外れ値1区間で1回
+        assert len(照合器.calls) == 2
+        assert [a.start for a in assignments.segment_assignments["A"]] == [170.0]
+
+    def test_外れ値の数が記録される(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "A"),
+                (2.0, 4.0, "A"),
+                (4.0, 6.0, "A"),
+                (6.0, 8.0, "A"),
+                (8.0, 10.0, "A"),
+                (170.0, 172.0, "A"),
+            ]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.outlier_counts["A"] == 1
+
+    def test_外れ値が無ければ個別照合は走らない(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [(0.0, 2.0, "A"), (2.0, 4.0, "A"), (4.0, 6.0, "A"), (6.0, 8.0, "A")]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert len(照合器.calls) == 1
+        assert assignments.outlier_counts["A"] == 0
+
+    def test_外れ値区間の時刻だけ別の話者名が引ける(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "A"),
+                (2.0, 4.0, "A"),
+                (4.0, 6.0, "A"),
+                (6.0, 8.0, "A"),
+                (8.0, 10.0, "A"),
+                (170.0, 172.0, "A"),
+            ]
+        )
+
+        def 判定(embedding):
+            # 170度の区間だけ田村にする（170度は cos が負になる）
+            import numpy as np
+
+            if float(np.asarray(embedding).reshape(-1)[0]) < 0:
+                return "田村", 0.2, {"田村": 0.2}
+            return "三上", 0.1, {"三上": 0.1}
+
+        照合器 = _擬似照合器(判定)
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.speaker_at("A", 170.5, 171.0)[0] == "田村"
+        assert assignments.speaker_at("A", 1.0, 2.0)[0] == "三上"
+
+    def test_区間数が少なすぎるクラスタは全区間が個別照合になる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 2.0, "A"), (1.0, 3.0, "A")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert len(assignments.segment_assignments["A"]) == 2

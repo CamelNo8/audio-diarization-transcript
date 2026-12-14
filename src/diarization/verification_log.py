@@ -7,6 +7,8 @@
 
 - ``speaker_matching.csv`` … 1行 = 1クラスタ。割り当て結果と2番目の候補
 - ``speaker_distances.csv`` … クラスタ × 登録話者すべての距離（しきい値の調整用）
+- ``unknown_segments.csv`` … Unknown になった区間ごとの候補距離（原因調べ用）
+  … 書き出しは :mod:`src.diarization.unknown_log`
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from src.config import (
     UNKNOWN_LABEL_PREFIX,
 )
 from src.diarization.clusters import ClusterAssignments
+from src.diarization.unknown_log import write_unknown_log
 
 logger = get_logger(__name__)
 
@@ -33,6 +36,10 @@ MATCHING_HEADER = [
     "second_score",
     "margin",
     "is_unknown",
+    "cohesion",
+    "segment_count",
+    "outliers",
+    "per_segment",
 ]
 
 #: 距離を文字列にするときの小数点以下の桁数。
@@ -47,6 +54,7 @@ def write_logs(assignments: ClusterAssignments) -> None:
     """
     write_log_csv(SPEAKER_MATCHING_LOG_NAME, _matching_rows(assignments))
     write_log_csv(SPEAKER_DISTANCES_LOG_NAME, _distance_rows(assignments))
+    write_unknown_log(assignments.segment_assignments)
 
 
 def _matching_rows(assignments: ClusterAssignments) -> list[list[str]]:
@@ -67,6 +75,10 @@ def _matching_rows(assignments: ClusterAssignments) -> list[list[str]]:
                 _format_score(second_score),
                 _format_score(_margin(distance, second_score)),
                 "yes" if speaker.startswith(UNKNOWN_LABEL_PREFIX) else "no",
+                _format_score(assignments.cohesion_mapping.get(cluster_id)),
+                str(assignments.embedding_counts.get(cluster_id, 0)),
+                str(assignments.outlier_counts.get(cluster_id, 0)),
+                "yes" if cluster_id in assignments.per_segment_clusters else "no",
             ]
         )
     return rows

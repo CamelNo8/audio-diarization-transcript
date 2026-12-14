@@ -3,6 +3,12 @@
 話者分離が返す「クラスタID」は音声内での話者の区別でしかないため、声紋DBと
 照合して実名（または ``Unknown_NN``）へ対応づける。その対応と、照合に使った
 代表区間・埋め込みを :class:`ClusterAssignments` にまとめて持ち回る。
+
+照合は2段構え。まずクラスタ内の全区間から埋め込みを取り、凝集度
+（:mod:`src.diarization.cluster_cohesion`）で「クラスタ内はすべて同一話者」という
+前提が成り立つかを確かめる。成り立てば外れ値を除いた重心を代表値にして
+クラスタ単位で照合し、崩れていれば区間ごとに照合する
+（:mod:`src.diarization.segment_identify`）。
 """
 
 from __future__ import annotations
@@ -18,7 +24,15 @@ from pyannote.core import Segment
 
 from src.common.audio import extract_audio
 from src.common.logging import get_logger
-from src.config import MIN_REPRESENTATIVE_SEC, UNKNOWN_LABEL_PREFIX
+from src.common.vectors import centroid, to_unit_vector
+from src.config import (
+    MIN_EMBEDDING_SEGMENT_SEC,
+    MIN_REPRESENTATIVE_SEC,
+    UNKNOWN_LABEL_PREFIX,
+)
+from src.diarization.cluster_cohesion import cohesion, is_cluster_reliable
+from src.diarization.representative import split_by_outlier
+from src.diarization.segment_identify import SegmentAssignment, identify_each_segment
 
 logger = get_logger(__name__)
 
@@ -37,8 +51,20 @@ class ClusterAssignments:
     )
     #: クラスタID → 代表音声区間
     segments: Dict[str, Segment] = field(default_factory=dict)
-    #: クラスタID → 抽出済み埋め込み
+    #: クラスタID → 抽出済み埋め込み（代表値）
     embeddings: Dict[str, np.ndarray] = field(default_factory=dict)
+    #: クラスタID → 凝集度（重心との距離の中央値）
+    cohesion_mapping: Dict[str, Optional[float]] = field(default_factory=dict)
+    #: クラスタID → 埋め込みを取れた区間の数
+    embedding_counts: Dict[str, int] = field(default_factory=dict)
+    #: クラスタID → 1.5IQR で外れ値とみなした区間の数
+    outlier_counts: Dict[str, int] = field(default_factory=dict)
+    #: クラスタ全体を区間ごとに照合したクラスタID（外れ値だけの個別照合とは区別する）
+    per_segment_clusters: set = field(default_factory=set)
+    #: クラスタID → 区間ごとの照合結果（アウト判定されたクラスタだけ入る）
+    segment_assignments: Dict[str, List[SegmentAssignment]] = field(
+        default_factory=dict
+    )
 
     def set_speaker(
         self,
@@ -51,6 +77,40 @@ class ClusterAssignments:
         self.speaker_mapping[cluster_id] = speaker_name
         self.distance_mapping[cluster_id] = distance
         self.candidate_distance_mapping[cluster_id] = candidate_distances
+
+    def set_segment_assignments(
+        self, cluster_id: str, assignments: List[SegmentAssignment]
+    ) -> None:
+        """区間ごとに照合したクラスタの結果を記録する。"""
+        self.segment_assignments[cluster_id] = list(assignments)
+
+    def speaker_at(
+        self, cluster_id: str, start: float, end: float
+    ) -> Tuple[str, Optional[float], Optional[Dict[str, float]]]:
+        """指定した時刻の話者名・距離・全候補距離を返す。
+
+        区間ごとに照合したクラスタなら、最も長く重なる区間の結果を返す。
+        そうでなければクラスタ単位の結果を返す。
+
+        Args:
+            cluster_id: クラスタID。
+            start: 知りたい区間の開始秒。
+            end: 知りたい区間の終了秒。
+
+        Returns:
+            ``(話者名, 距離, 全候補距離)`` の組。
+        """
+        cluster_level = (
+            self.speaker_mapping.get(cluster_id, cluster_id),
+            self.distance_mapping.get(cluster_id),
+            self.candidate_distance_mapping.get(cluster_id),
+        )
+        best = _longest_overlapping(
+            self.segment_assignments.get(cluster_id, []), start, end
+        )
+        if best is None:
+            return cluster_level
+        return best.speaker, best.distance, best.candidate_distances
 
     def unknown_cluster_ids(self) -> List[str]:
         """まだ ``Unknown_NN`` のままのクラスタIDを、記録した順で返す。"""
@@ -96,58 +156,228 @@ def label_all_as_unknown(diarization, assignments: ClusterAssignments) -> None:
 def identify_clusters(
     diarization, identifier, wav_path: Path, assignments: ClusterAssignments
 ) -> None:
-    """各クラスタの代表区間から埋め込みを抽出し、登録話者と照合する。
+    """クラスタ内の全区間から埋め込みを抽出し、品質に応じて照合の粒度を切り替える。
 
-    波形の切り出し・埋め込み抽出・照合はクラスタごとに独立しているため、
+    固まったクラスタは代表値（外れ値を除いた重心）でクラスタ単位に照合し、
+    散らばったクラスタは区間ごとに照合する。クラスタごとに独立した処理なので、
     どこかで失敗したクラスタだけを ``Unknown_NN`` として扱い、処理は続行する。
     """
     collect_representative_segments(diarization, assignments)
 
-    waveforms = _crop_waveforms(wav_path, identifier, assignments)
-    embeddings = _extract_embeddings(waveforms, identifier, assignments)
-
-    for cluster_id, embedding in embeddings:
-        try:
-            name, distance, candidates = identifier.identify_speaker_with_distances(
-                embedding
-            )
-        except Exception as e:
-            _fallback_to_unknown(cluster_id, identifier, assignments, e)
-            continue
-        assignments.set_speaker(cluster_id, name, distance, candidates)
-        _log_identification(cluster_id, name, distance)
-
-
-def _crop_waveforms(
-    wav_path: Path, identifier, assignments: ClusterAssignments
-) -> List[Tuple[str, Any, int]]:
-    """各クラスタの代表区間の波形を切り出す。"""
     audio_io = Audio()
-    waveforms = []
-    for cluster_id, segment in assignments.segments.items():
-        try:
-            waveform, sample_rate = audio_io.crop(str(wav_path), segment)
-        except Exception as e:
-            _fallback_to_unknown(cluster_id, identifier, assignments, e)
+    for cluster_id in diarization.labels():
+        segments, embeddings = _collect_cluster_embeddings(
+            diarization, cluster_id, wav_path, audio_io, identifier
+        )
+        assignments.embedding_counts[cluster_id] = len(embeddings)
+
+        if not embeddings:
+            _identify_by_representative_segment(
+                cluster_id, wav_path, audio_io, identifier, assignments
+            )
             continue
-        waveforms.append((cluster_id, waveform, sample_rate))
-    return waveforms
+
+        cohesion_value = cohesion(embeddings)
+        assignments.cohesion_mapping[cluster_id] = cohesion_value
+
+        if is_cluster_reliable(cohesion_value, len(embeddings)):
+            _identify_whole_cluster(
+                cluster_id,
+                segments,
+                embeddings,
+                identifier,
+                assignments,
+                cohesion_value,
+            )
+        else:
+            _identify_per_segment(
+                cluster_id,
+                segments,
+                embeddings,
+                identifier,
+                assignments,
+                cohesion_value,
+            )
 
 
-def _extract_embeddings(
-    waveforms: List[Tuple[str, Any, int]], identifier, assignments: ClusterAssignments
-) -> List[Tuple[str, np.ndarray]]:
-    """切り出した波形から埋め込みを抽出する。"""
-    embeddings = []
-    for cluster_id, waveform, sample_rate in waveforms:
+def _collect_cluster_embeddings(
+    diarization, cluster_id: str, wav_path: Path, audio_io, identifier
+) -> Tuple[List[Tuple[float, float]], List[np.ndarray]]:
+    """クラスタ内の十分な長さの区間すべてから埋め込みを抽出する。
+
+    短すぎる区間は特徴量が安定しないので外す。切り出しや抽出に失敗した区間も外す
+    （クラスタごと落とさず、取れた区間だけで判断する）。
+
+    Returns:
+        ``(区間の (開始秒, 終了秒) の並び, 同じ並び順の埋め込み)``。
+    """
+    segments: List[Tuple[float, float]] = []
+    embeddings: List[np.ndarray] = []
+    for segment in diarization.label_timeline(cluster_id):
+        if segment.duration < MIN_EMBEDDING_SEGMENT_SEC:
+            continue
         try:
+            # 最終区間が端数でファイル長をわずかに超えるので mode="pad" で丸める
+            waveform, sample_rate = audio_io.crop(str(wav_path), segment, mode="pad")
             embedding = identifier.get_embedding_from_waveform(waveform, sample_rate)
         except Exception as e:
-            _fallback_to_unknown(cluster_id, identifier, assignments, e)
+            logger.warning(
+                f"クラスタ {cluster_id} の区間 "
+                f"[{segment.start:.3f} - {segment.end:.3f}] を飛ばします: {e}"
+            )
             continue
+        segments.append((float(segment.start), float(segment.end)))
+        embeddings.append(to_unit_vector(embedding))
+    return segments, embeddings
+
+
+def _identify_whole_cluster(
+    cluster_id: str,
+    segments: List[Tuple[float, float]],
+    embeddings: List[np.ndarray],
+    identifier,
+    assignments: ClusterAssignments,
+    cohesion_value: float,
+) -> None:
+    """代表値（外れ値を除いた重心）でクラスタ単位に照合する。
+
+    1.5IQR で外れ値とみなした区間には、このクラスタの名前を配らない。
+    汚染を疑って重心から外した区間なので、区間ごとに照合し直す。
+    """
+    kept, outliers = split_by_outlier(embeddings)
+    assignments.outlier_counts[cluster_id] = len(outliers)
+
+    representative = centroid([embeddings[i] for i in kept] or list(embeddings))
+    assignments.embeddings[cluster_id] = representative.reshape(1, -1)
+    try:
+        name, distance, candidates = identifier.identify_speaker_with_distances(
+            representative.reshape(1, -1)
+        )
+    except Exception as e:
+        _fallback_to_unknown(cluster_id, identifier, assignments, e)
+        return
+    assignments.set_speaker(cluster_id, name, distance, candidates)
+    logger.info(
+        f"Cluster '{cluster_id}' (凝集度 {cohesion_value:.3f}, "
+        f"{len(kept)}/{len(embeddings)}区間) -> {name}"
+        + (f" (cosine_distance={distance:.6f})" if distance is not None else "")
+    )
+
+    if outliers:
+        _identify_outlier_segments(
+            cluster_id, segments, embeddings, outliers, identifier, assignments
+        )
+
+
+def _identify_outlier_segments(
+    cluster_id: str,
+    segments: List[Tuple[float, float]],
+    embeddings: List[np.ndarray],
+    outliers: List[int],
+    identifier,
+    assignments: ClusterAssignments,
+) -> None:
+    """外れ値とみなした区間だけを1つずつ照合する。"""
+    logger.info(
+        f"Cluster '{cluster_id}' の外れ値 {len(outliers)}区間を1つずつ照合します。"
+    )
+    results = identify_each_segment(
+        [segments[i] for i in outliers],
+        [embeddings[i].reshape(1, -1) for i in outliers],
+        identifier,
+    )
+    assignments.set_segment_assignments(cluster_id, results)
+    for name, count in _speaker_counts(results).items():
+        logger.info(f"    {name}: {count}区間")
+
+
+def _identify_per_segment(
+    cluster_id: str,
+    segments: List[Tuple[float, float]],
+    embeddings: List[np.ndarray],
+    identifier,
+    assignments: ClusterAssignments,
+    cohesion_value: float,
+) -> None:
+    """クラスタ内同一話者の前提が崩れているので、区間ごとに照合する。"""
+    logger.info(
+        f"Cluster '{cluster_id}' は凝集度 {cohesion_value:.3f} が基準を超えたため、"
+        f"{len(segments)}区間を1つずつ照合します。"
+    )
+    results = identify_each_segment(
+        segments, [e.reshape(1, -1) for e in embeddings], identifier
+    )
+    assignments.set_segment_assignments(cluster_id, results)
+    assignments.per_segment_clusters.add(cluster_id)
+    assignments.outlier_counts[cluster_id] = 0
+
+    # RTTM など「クラスタに1つの名前」が要る場所のために多数決の名前を入れる。
+    # 距離は区間ごとに違うので、クラスタ単位の距離は持たせない。
+    assignments.set_speaker(cluster_id, _majority_speaker(results), None, None)
+    for name, count in _speaker_counts(results).items():
+        logger.info(f"    {name}: {count}区間")
+
+
+def _majority_speaker(results: List[SegmentAssignment]) -> str:
+    """区間ごとの結果のうち最も多かった話者名を返す。"""
+    counts = _speaker_counts(results)
+    return max(counts, key=counts.get)
+
+
+def _speaker_counts(results: List[SegmentAssignment]) -> Dict[str, int]:
+    """話者名ごとの区間数を、多い順に並べて返す。"""
+    counts: Dict[str, int] = {}
+    for result in results:
+        counts[result.speaker] = counts.get(result.speaker, 0) + 1
+    return dict(sorted(counts.items(), key=lambda item: -item[1]))
+
+
+def _identify_by_representative_segment(
+    cluster_id: str,
+    wav_path: Path,
+    audio_io,
+    identifier,
+    assignments: ClusterAssignments,
+) -> None:
+    """十分な長さの区間が1つも無かったクラスタを、代表区間だけで照合する。
+
+    全区間が短いクラスタをまるごと落とさないための逃げ道。
+    """
+    segment = assignments.segments.get(cluster_id)
+    if segment is None:
+        _fallback_to_unknown(
+            cluster_id, identifier, assignments, ValueError("代表区間がありません")
+        )
+        return
+    logger.warning(
+        f"クラスタ {cluster_id} は十分な長さの区間が無いため、"
+        "代表区間だけで照合します。"
+    )
+    try:
+        waveform, sample_rate = audio_io.crop(str(wav_path), segment, mode="pad")
+        embedding = identifier.get_embedding_from_waveform(waveform, sample_rate)
         assignments.embeddings[cluster_id] = embedding
-        embeddings.append((cluster_id, embedding))
-    return embeddings
+        name, distance, candidates = identifier.identify_speaker_with_distances(
+            embedding
+        )
+    except Exception as e:
+        _fallback_to_unknown(cluster_id, identifier, assignments, e)
+        return
+    assignments.set_speaker(cluster_id, name, distance, candidates)
+    _log_identification(cluster_id, name, distance)
+
+
+def _longest_overlapping(
+    assignments: List[SegmentAssignment], start: float, end: float
+) -> Optional[SegmentAssignment]:
+    """指定区間と最も長く重なる区間の結果を返す。重なりが無ければ ``None``。"""
+    best: Optional[SegmentAssignment] = None
+    best_overlap = 0.0
+    for assignment in assignments:
+        overlap = min(end, assignment.end) - max(start, assignment.start)
+        if overlap > best_overlap:
+            best, best_overlap = assignment, overlap
+    return best
 
 
 def _fallback_to_unknown(

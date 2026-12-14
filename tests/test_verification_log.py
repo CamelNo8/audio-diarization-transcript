@@ -115,3 +115,74 @@ class Test境界値:
         assert rows[0]["second_label"] == ""
         assert rows[0]["second_score"] == ""
         assert rows[0]["margin"] == ""
+
+
+class Test凝集度とUnknown区間の記録:
+    """2026-12-15 追加 — クラスタ品質の判定結果もログに残す。"""
+
+    def test_speaker_matchingに凝集度と区間数が入る(self):
+        from src.diarization.clusters import ClusterAssignments
+        from src.diarization.verification_log import MATCHING_HEADER, _matching_rows
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("A", "三上", 0.2, {"三上": 0.2, "田村": 0.8})
+        assignments.cohesion_mapping["A"] = 0.337
+        assignments.embedding_counts["A"] = 59
+
+        rows = _matching_rows(assignments)
+
+        assert MATCHING_HEADER[-4:] == [
+            "cohesion",
+            "segment_count",
+            "outliers",
+            "per_segment",
+        ]
+        assert rows[1][-4:] == ["0.337", "59", "0", "no"]
+
+    def test_区間ごとに照合したクラスタには印が付く(self):
+        from src.diarization.clusters import ClusterAssignments
+        from src.diarization.segment_identify import SegmentAssignment
+        from src.diarization.verification_log import _matching_rows
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("B", "三上", None, None)
+        assignments.cohesion_mapping["B"] = 0.467
+        assignments.embedding_counts["B"] = 115
+        assignments.set_segment_assignments(
+            "B", [SegmentAssignment(0.0, 1.0, "三上", "三上", 0.1, {"三上": 0.1})]
+        )
+        assignments.per_segment_clusters.add("B")
+
+        rows = _matching_rows(assignments)
+
+        assert rows[1][-1] == "yes"
+
+    def test_凝集度が無いクラスタは空欄になる(self):
+        from src.diarization.clusters import ClusterAssignments
+        from src.diarization.verification_log import _matching_rows
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("A", "三上", 0.2, {"三上": 0.2})
+
+        rows = _matching_rows(assignments)
+
+        assert rows[1][-4:] == ["", "0", "0", "no"]
+
+
+    def test_外れ値だけ個別照合したクラスタは区間ごと扱いにしない(self):
+        from src.diarization.clusters import ClusterAssignments
+        from src.diarization.segment_identify import SegmentAssignment
+        from src.diarization.verification_log import _matching_rows
+
+        assignments = ClusterAssignments()
+        assignments.set_speaker("A", "大賢者", 0.2, {"大賢者": 0.2})
+        assignments.cohesion_mapping["A"] = 0.337
+        assignments.embedding_counts["A"] = 59
+        assignments.outlier_counts["A"] = 2
+        assignments.set_segment_assignments(
+            "A", [SegmentAssignment(0.0, 1.0, "三上", "三上", 0.1, {"三上": 0.1})]
+        )
+
+        rows = _matching_rows(assignments)
+
+        assert rows[1][-2:] == ["2", "no"]

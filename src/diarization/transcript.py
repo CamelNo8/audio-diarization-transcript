@@ -112,7 +112,9 @@ def _build_row(
         return None
 
     cluster_id = dominant_cluster(diarization, Segment(seg["start"], seg["end"]))
-    speaker, distance, candidates = _resolve_speaker(cluster_id, assignments)
+    speaker, distance, candidates = _resolve_speaker(
+        cluster_id, assignments, seg["start"], seg["end"]
+    )
 
     start_str = format_time(seg["start"])
     end_str = format_time(seg["end"])
@@ -123,8 +125,16 @@ def _build_row(
     return [start_str, end_str, speaker, text, distance_str], cluster_id
 
 
-def _resolve_speaker(cluster_id: Optional[str], assignments: ClusterAssignments):
-    """クラスタIDから話者名・距離・全候補距離を引く。
+def _resolve_speaker(
+    cluster_id: Optional[str],
+    assignments: ClusterAssignments,
+    start: float,
+    end: float,
+):
+    """クラスタIDと時刻から話者名・距離・全候補距離を引く。
+
+    区間ごとに照合したクラスタでは、同じクラスタでも時刻によって話者名が変わる。
+    時刻を渡すのはそのため。
 
     Returns:
         (話者名, 距離, 全候補距離) の組。クラスタが無い場合は
@@ -132,11 +142,7 @@ def _resolve_speaker(cluster_id: Optional[str], assignments: ClusterAssignments)
     """
     if cluster_id is None:
         return _NO_CLUSTER_SPEAKER, None, None
-    return (
-        assignments.speaker_mapping.get(cluster_id, cluster_id),
-        assignments.distance_mapping.get(cluster_id),
-        assignments.candidate_distance_mapping.get(cluster_id),
-    )
+    return assignments.speaker_at(cluster_id, start, end)
 
 
 def _log_row(

@@ -40,6 +40,9 @@ SPEAKER_MATCHING_LOG_NAME = "speaker_matching.csv"
 #: クラスタ × 登録話者すべてのコサイン距離
 SPEAKER_DISTANCES_LOG_NAME = "speaker_distances.csv"
 
+#: Unknown になった区間ごとの候補距離のログCSV（原因調べ用）
+UNKNOWN_SEGMENTS_LOG_NAME = "unknown_segments.csv"
+
 #: 分離ラベル（クラスタID）付きの文字起こし。
 #: 分離の誤りと照合の誤りを分けて測るために残す。
 DIARIZATION_TRANSCRIPT_LOG_NAME = "diarization_transcript.csv"
@@ -90,6 +93,22 @@ DEFAULT_EMBEDDING_MODEL = "pyannote/wespeaker-voxceleb-resnet34-LM"
 
 #: 話者分離（ダイアライゼーション）パイプライン
 DEFAULT_DIARIZATION_MODEL = "pyannote/speaker-diarization-3.1"
+
+#: クラスタ内の各区間から埋め込みを取るのに必要な最短の長さ（秒）。
+#: これより短い区間は特徴量が安定しないので抽出しない。
+MIN_EMBEDDING_SEGMENT_SEC = 0.5
+
+#: クラスタの凝集度（各区間と重心とのコサイン距離の中央値）の上限。
+#: 2026-12-14 の実測では正常なクラスタが 0.307〜0.347、
+#: 別話者が混ざったクラスタが 0.467 だったので、その間に線を引いた。
+CLUSTER_COHESION_LIMIT = 0.40
+
+#: 区間数がこれ未満のクラスタは、凝集度によらず区間ごとの照合に回す。
+#: 区間が少ないと凝集度そのものが当てにならないため。
+CLUSTER_MIN_SEGMENTS = 3
+
+#: 外れ値判定（1.5IQR）の係数。Q3 + この値 × (Q3 - Q1) より遠い区間を重心計算から外す。
+OUTLIER_IQR_FACTOR = 1.5
 
 #: 登録音声の前後を切り落とす秒数（無音・言い出しのブレを除くため）
 REGISTRATION_TRIM_SEC = 0.5
