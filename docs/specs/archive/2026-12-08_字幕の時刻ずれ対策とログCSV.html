@@ -67,7 +67,7 @@
 
 <header class="page">
   <h1>字幕の時刻ずれ対策とログCSV</h1>
-  <p class="meta">2026-12-08 ／ ステータス: <span class="status doing">実機確認待ち（ToDo 11 のみ未完了）</span> ／ 2026-12-08 追記: 3章を「入力の種類で分ける」に変更</p>
+  <p class="meta">2026-12-08 ／ ステータス: <span class="status done">完了（2026-12-14 実機確認ずみ）</span> ／ 2026-12-08 追記: 3章を「入力の種類で分ける」に変更</p>
 </header>
 
 <div class="banner info">
@@ -247,7 +247,7 @@ CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmat
     <tr><td>9</td><td>既存テスト全件（458件）と ruff を通す</td><td><span class="status done">完了</span></td></tr>
     <tr><td>10</td><td>README を更新</td><td><span class="status done">完了</span></td></tr>
     <tr><td>11a</td><td>測り方を <code>src/evaluation/subtitle_timing.py</code> として残す（使い捨てにしない）</td><td><span class="status done">完了</span></td></tr>
-    <tr><td>11b</td><td>Spark 実機で <code>full.wav</code> を流し、上のスクリプトで改善幅を測る</td><td><span class="status todo">未着手</span></td></tr>
+    <tr><td>11b</td><td>Spark 実機で <code>full.wav</code> を流し、上のスクリプトで改善幅を測る</td><td><span class="status done">完了</span></td></tr>
   </table>
 </div>
 
@@ -287,6 +287,17 @@ CLI は既定が「残す」で、落としたいときだけ <code>--drop-unmat
 
 <footer class="page">
   <p>この仕様書は作業中。ToDoが全部終わったら <code>docs/specs/archive/</code> へ移す。</p>
+<h2>追記: 実機での測定結果（2026-12-14、Spark）</h2>
+<p><code>temp/upload_audio_full.wav</code>（転スラ第1話 15.1分）を流し、<code>~/Desktop/転スラ_正解字幕.csv</code> と突き合わせた。</p>
+<pre><code>字幕 245件 / 正解字幕 278件 / 対応付いた 164件
+開始時刻のずれ  中央値 -0.02秒 / 平均 -0.21秒 / ばらつき 1.55秒
+                ±0.5秒以内 94件 (57%) / 早すぎ 52件 / 遅れ 18件
+終了時刻のずれ  中央値 -0.58秒
+長さ0の字幕     0件（ToDo 9 で直した不具合は再発なし）
+表示が長すぎる字幕 7件</code></pre>
+<p>開始時刻の中央値が -0.02 秒で、狙いどおり発話区間に詰められている。
+「表示が長すぎる字幕」7件は、分離が無音や BGM を抱えた区間を返したもので、縮めるだけの方針では直せない。</p>
+
 </footer>
 
 </div>
