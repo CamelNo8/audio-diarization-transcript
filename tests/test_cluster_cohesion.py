@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from src.common.vectors import to_unit_vector
+from src.config import CLUSTER_MIN_SEGMENTS
 from src.diarization.cluster_cohesion import cohesion, is_cluster_reliable
 
 
@@ -62,7 +63,10 @@ def test_区間数が少なすぎれば凝集度が高くてもアウトにな�
 
 
 def test_区間数が下限ちょうどなら凝集度で判定する():
-    assert is_cluster_reliable(cohesion_value=0.38, segment_count=3) is True
+    assert (
+        is_cluster_reliable(cohesion_value=0.38, segment_count=CLUSTER_MIN_SEGMENTS)
+        is True
+    )
 
 
 def test_区間が1つだけならアウトになる():

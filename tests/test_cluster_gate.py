@@ -66,7 +66,15 @@ class Test凝集度による分岐:
     def test_固まったクラスタはクラスタ単位で1回だけ照合される(
         self, 波形を向きにする, tmp_path
     ):
-        diarization = _分離結果([(0.0, 2.0, "A"), (1.0, 3.0, "A"), (2.0, 4.0, "A")])
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "A"),
+                (1.0, 3.0, "A"),
+                (2.0, 4.0, "A"),
+                (3.0, 5.0, "A"),
+                (4.0, 6.0, "A"),
+            ]
+        )
         照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
         assignments = ClusterAssignments()
 
@@ -90,7 +98,15 @@ class Test凝集度による分岐:
         assert len(assignments.segment_assignments["B"]) == 3
 
     def test_凝集度がマッピングに記録される(self, 波形を向きにする, tmp_path):
-        diarization = _分離結果([(0.0, 2.0, "A"), (1.0, 3.0, "A"), (2.0, 4.0, "A")])
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "A"),
+                (1.0, 3.0, "A"),
+                (2.0, 4.0, "A"),
+                (3.0, 5.0, "A"),
+                (4.0, 6.0, "A"),
+            ]
+        )
         照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
         assignments = ClusterAssignments()
 
@@ -217,7 +233,13 @@ class Test外れ値区間の個別照合:
 
     def test_外れ値が無ければ個別照合は走らない(self, 波形を向きにする, tmp_path):
         diarization = _分離結果(
-            [(0.0, 2.0, "A"), (2.0, 4.0, "A"), (4.0, 6.0, "A"), (6.0, 8.0, "A")]
+            [
+                (0.0, 2.0, "A"),
+                (2.0, 4.0, "A"),
+                (4.0, 6.0, "A"),
+                (6.0, 8.0, "A"),
+                (8.0, 10.0, "A"),
+            ]
         )
         照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
         assignments = ClusterAssignments()

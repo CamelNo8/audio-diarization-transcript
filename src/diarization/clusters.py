@@ -26,6 +26,8 @@ from src.common.audio import extract_audio
 from src.common.logging import get_logger
 from src.common.vectors import centroid, to_unit_vector
 from src.config import (
+    CLUSTER_COHESION_LIMIT,
+    CLUSTER_MIN_SEGMENTS,
     MIN_EMBEDDING_SEGMENT_SEC,
     MIN_REPRESENTATIVE_SEC,
     UNKNOWN_LABEL_PREFIX,
@@ -300,9 +302,15 @@ def _identify_per_segment(
     cohesion_value: float,
 ) -> None:
     """クラスタ内同一話者の前提が崩れているので、区間ごとに照合する。"""
+    # どちらの条件で落ちたかが分からないと、しきい値の調整ができない
+    if len(embeddings) < CLUSTER_MIN_SEGMENTS:
+        理由 = f"区間数 {len(embeddings)} が下限 {CLUSTER_MIN_SEGMENTS} に満たないため"
+    else:
+        理由 = (
+            f"凝集度 {cohesion_value:.3f} が上限 {CLUSTER_COHESION_LIMIT} を超えたため"
+        )
     logger.info(
-        f"Cluster '{cluster_id}' は凝集度 {cohesion_value:.3f} が基準を超えたため、"
-        f"{len(segments)}区間を1つずつ照合します。"
+        f"Cluster '{cluster_id}' は{理由}、{len(segments)}区間を1つずつ照合します。"
     )
     results = identify_each_segment(
         segments, [e.reshape(1, -1) for e in embeddings], identifier
