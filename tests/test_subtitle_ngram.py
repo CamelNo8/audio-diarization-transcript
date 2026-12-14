@@ -166,3 +166,42 @@ class TestNgram生成:
         # 1-gram 2件 + 2-gram 1件のみ
         assert len(ngrams) == 3
         assert max(ng["n"] for ng in ngrams) == 2
+
+
+class Test効果音の行:
+    """create_ngrams — 効果音・音楽の行をほかの行とつながない。"""
+
+    def test_音だけの行はngramに入らない(self):
+        data = _台本([(0, "", "[街のざわめき]"), (1, "", "平和だな"), (2, "", "♬")])
+
+        ngrams = create_ngrams(data, text_key="dialogue", max_n=3)
+
+        assert [ng["original_ids"] for ng in ngrams] == [[1]]
+
+    def test_効果音をまたいでセリフをつながない(self):
+        data = _台本([(0, "", "前"), (1, "", "[爆発音]"), (2, "", "後")])
+
+        ngrams = create_ngrams(data, text_key="dialogue", max_n=3)
+
+        assert [ng["original_ids"] for ng in ngrams] == [[0], [2]]
+
+    def test_音符で始まる歌詞は単独のngramだけになる(self):
+        data = _台本([(0, "", "前"), (1, "", "♪ 歌詞"), (2, "", "後")])
+
+        ngrams = create_ngrams(data, text_key="dialogue", max_n=3)
+
+        assert [ng["original_ids"] for ng in ngrams] == [[0], [1], [2]]
+
+    def test_文中に角括弧があるセリフは今までどおりつながる(self):
+        data = _台本([(0, "", "[驚いて] え？"), (1, "", "本当？")])
+
+        ngrams = create_ngrams(data, text_key="dialogue", max_n=2)
+
+        assert [ng["original_ids"] for ng in ngrams] == [[0], [1], [0, 1]]
+
+    def test_idは効果音を除いた連番になる(self):
+        data = _台本([(0, "", "[爆発音]"), (1, "", "あ"), (2, "", "い")])
+
+        ngrams = create_ngrams(data, text_key="dialogue", max_n=2)
+
+        assert [ng["id"] for ng in ngrams] == [0, 1, 2]

@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from src.common.timecode import time_str_to_seconds
+from src.subtitle.sound_effects import is_sound_only, is_standalone_line
 
 #: 比較の妨げになる記号。空白に置き換えて無視する。
 _PUNCTUATION_RE = re.compile(r"[、,。．.]")
@@ -47,6 +48,8 @@ def create_ngrams(
     """連続する要素をつないだ N-gram を生成する。
 
     ``speaker`` を持つデータ（台本）では、話者をまたぐ N-gram は作らない。
+    効果音・音楽の行はほかの行とつながない。音だけの行は音声認識に現れず
+    対応付けようがないので、N-gram 自体を作らない。
 
     Args:
         data_list: ``id`` と ``text_key`` を持つ辞書のリスト。
@@ -57,13 +60,13 @@ def create_ngrams(
 
     Returns:
         N-gram の辞書のリスト。``id`` は生成順の連番で、
-        話者違いでスキップした分は詰める。
+        スキップした分は詰める。
     """
     ngrams: list[dict[str, Any]] = []
     for n in range(1, max_n + 1):
         for i in range(len(data_list) - n + 1):
             chunk = data_list[i : i + n]
-            if _spans_multiple_speakers(chunk):
+            if _spans_multiple_speakers(chunk) or _has_isolated_line(chunk, text_key):
                 continue
             ngrams.append(_build_ngram(chunk, len(ngrams), text_key, i, n, has_time))
     return ngrams
@@ -74,6 +77,13 @@ def _spans_multiple_speakers(chunk: list[dict]) -> bool:
     if "speaker" not in chunk[0]:
         return False
     return not all(item["speaker"] == chunk[0]["speaker"] for item in chunk)
+
+
+def _has_isolated_line(chunk: list[dict], text_key: str) -> bool:
+    """このまとまりを作ってはいけない、独立させるべき行が含まれるか。"""
+    if len(chunk) == 1:
+        return is_sound_only(chunk[0][text_key])
+    return any(is_standalone_line(item[text_key]) for item in chunk)
 
 
 def _build_ngram(
