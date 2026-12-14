@@ -19,14 +19,14 @@ class _擬似照合器:
         self._unknown = 0
         self.unknown_prefix = unknown_prefix
 
-    def identify_speaker_with_distances(self, embedding):
+    def match_within_threshold(self, embedding):
         candidates = self._距離表.pop(0)
         if not candidates:
-            return self._next_unknown_name(), None, None
+            return None, None, None
         best = min(candidates, key=candidates.get)
         if candidates[best] <= 0.6:
             return best, candidates[best], candidates
-        return self._next_unknown_name(), candidates[best], candidates
+        return None, candidates[best], candidates
 
     def _next_unknown_name(self):
         self._unknown += 1
@@ -111,3 +111,39 @@ def test_照合が失敗した区間はUnknownとして続行する():
 
     assert 結果[0].speaker.startswith("Unknown_")
     assert isinstance(結果[0], SegmentAssignment)
+
+
+class Test不明区間のラベル:
+    """同じクラスタの不明区間は、1つの Unknown ラベルを共有する。"""
+
+    def test_不明な区間が複数あっても同じラベルになる(self):
+        照合器 = _擬似照合器([{"三上": 0.9}, {"三上": 0.9}, {"三上": 0.9}])
+
+        結果 = identify_each_segment(_区間(3), _埋め込み(3), 照合器)
+
+        ラベル = {r.speaker for r in 結果}
+        assert len(ラベル) == 1
+        assert ラベル.pop().startswith("Unknown_")
+
+    def test_照合できた区間は影響を受けない(self):
+        照合器 = _擬似照合器([{"三上": 0.1}, {"三上": 0.9}, {"田村": 0.2}])
+
+        結果 = identify_each_segment(_区間(3), _埋め込み(3), 照合器)
+
+        assert 結果[0].speaker == "三上"
+        assert 結果[2].speaker == "田村"
+        assert 結果[1].speaker.startswith("Unknown_")
+
+    def test_照合に失敗した区間も同じラベルを共有する(self):
+        照合器 = _擬似照合器([{}, {}])
+
+        結果 = identify_each_segment(_区間(2), _埋め込み(2), 照合器)
+
+        assert 結果[0].speaker == 結果[1].speaker
+
+    def test_不明が無ければUnknown番号を消費しない(self):
+        照合器 = _擬似照合器([{"三上": 0.1}, {"田村": 0.2}])
+
+        identify_each_segment(_区間(2), _埋め込み(2), 照合器)
+
+        assert 照合器._unknown == 0

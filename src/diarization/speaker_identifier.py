@@ -215,16 +215,23 @@ class SpeakerIdentifier:
         name, best_dist, _ = self.identify_speaker_with_distances(embedding)
         return name, best_dist
 
-    def identify_speaker_with_distances(
+    def match_within_threshold(
         self, embedding: np.ndarray
-    ) -> Tuple[str, Optional[float], Optional[Dict[str, float]]]:
-        """推定話者名・最短距離・全登録話者との距離を返す。
+    ) -> Tuple[Optional[str], Optional[float], Optional[Dict[str, float]]]:
+        """閾値以内で最も近い登録話者を返す。``Unknown_NN`` の採番はしない。
 
-        最短距離が閾値以下なら登録話者、超えていれば ``Unknown_NN`` とする。
-        登録話者がいない場合は ``(Unknown_NN, None, None)``。
+        区間ごとに照合するとき、不明な区間すべてに1つのラベルを共有させたい。
+        採番までしてしまうと区間の数だけ番号が増えるので、判定だけを切り出している。
+
+        Args:
+            embedding: 照合したい区間の埋め込み（長さ1に揃えたもの）。
+
+        Returns:
+            ``(話者名, 最短距離, 全登録話者との距離)``。閾値を超えた場合は
+            話者名が ``None``。登録話者がいない場合はすべて ``None``。
         """
         if not self.registry_embeddings:
-            return self._next_unknown_name(), None, None
+            return None, None, None
 
         distances = {
             name: float(cdist(reg_embedding, embedding, metric="cosine")[0, 0])
@@ -235,4 +242,17 @@ class SpeakerIdentifier:
 
         if best_dist <= self.threshold:
             return best_name, best_dist, distances
-        return self._next_unknown_name(), best_dist, distances
+        return None, best_dist, distances
+
+    def identify_speaker_with_distances(
+        self, embedding: np.ndarray
+    ) -> Tuple[str, Optional[float], Optional[Dict[str, float]]]:
+        """推定話者名・最短距離・全登録話者との距離を返す。
+
+        最短距離が閾値以下なら登録話者、超えていれば ``Unknown_NN`` とする。
+        登録話者がいない場合は ``(Unknown_NN, None, None)``。
+        """
+        name, best_dist, distances = self.match_within_threshold(embedding)
+        if name is None:
+            return self._next_unknown_name(), best_dist, distances
+        return name, best_dist, distances

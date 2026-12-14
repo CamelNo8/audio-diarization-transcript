@@ -47,7 +47,11 @@ def identify_each_segment(
 ) -> list[SegmentAssignment]:
     """区間を1つずつ登録話者と照合する。
 
-    どこかの区間で失敗しても、その区間だけ ``Unknown_NN`` にして処理を続ける。
+    どこかの区間で失敗しても、その区間を不明扱いにして処理を続ける。
+
+    閾値を超えた区間と照合に失敗した区間には、**この呼び出し全体で1つの**
+    ``Unknown_NN`` を共有させる。区間ごとに採番すると、ひとまとまりの声が
+    「別々の話者が何十人もいる」ように見えてしまうため。
 
     Args:
         segments: 区間の ``(開始秒, 終了秒)`` の並び。
@@ -66,26 +70,42 @@ def identify_each_segment(
             f"埋め込み {len(embeddings)} 個"
         )
 
-    results = []
-    for (start, end), embedding in zip(segments, embeddings):
-        results.append(_identify_one(start, end, embedding, identifier))
-    return results
+    unknown_label = _SharedUnknownLabel(identifier)
+    return [
+        _identify_one(start, end, embedding, identifier, unknown_label)
+        for (start, end), embedding in zip(segments, embeddings)
+    ]
+
+
+class _SharedUnknownLabel:
+    """不明な区間すべてで使い回す ``Unknown_NN`` を、必要になったときだけ採番する。"""
+
+    def __init__(self, identifier):
+        self._identifier = identifier
+        self._label: Optional[str] = None
+
+    def get(self) -> str:
+        if self._label is None:
+            self._label = self._identifier._next_unknown_name()
+        return self._label
 
 
 def _identify_one(
-    start: float, end: float, embedding: np.ndarray, identifier
+    start: float,
+    end: float,
+    embedding: np.ndarray,
+    identifier,
+    unknown_label: "_SharedUnknownLabel",
 ) -> SegmentAssignment:
-    """1区間ぶんを照合する。失敗したら ``Unknown_NN`` にして返す。"""
+    """1区間ぶんを照合する。失敗したら共有の ``Unknown_NN`` にして返す。"""
     try:
-        speaker, distance, candidates = identifier.identify_speaker_with_distances(
-            embedding
-        )
+        speaker, distance, candidates = identifier.match_within_threshold(embedding)
     except Exception as e:
         logger.warning(f"区間 [{start:.3f} - {end:.3f}] の照合に失敗しました: {e}")
         return SegmentAssignment(
             start=start,
             end=end,
-            speaker=identifier._next_unknown_name(),
+            speaker=unknown_label.get(),
             nearest=None,
             distance=None,
             candidate_distances=None,
@@ -95,7 +115,7 @@ def _identify_one(
     return SegmentAssignment(
         start=start,
         end=end,
-        speaker=speaker,
+        speaker=speaker if speaker is not None else unknown_label.get(),
         nearest=nearest,
         distance=distance,
         candidate_distances=candidates,

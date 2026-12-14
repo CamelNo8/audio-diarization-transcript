@@ -34,6 +34,11 @@ class _擬似照合器:
         self.calls.append(embedding)
         return self.判定(embedding)
 
+    def match_within_threshold(self, embedding):
+        # 区間ごとの照合はこちらを通る。呼ばれた回数は同じように数える。
+        self.calls.append(embedding)
+        return self.判定(embedding)
+
     def _next_unknown_name(self):
         self._unknown += 1
         return f"Unknown_{self._unknown:02d}"
