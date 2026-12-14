@@ -154,7 +154,7 @@
 <tr><td>7</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
 <tr><td>8</td><td>README を更新する</td><td><span class="status done">完了</span></td></tr>
 <tr><td>9</td><td>Mac で <code>full.wav</code> を通しで流し、<code>subtitle_timing.py</code> で改善幅を測る</td><td><span class="status done">完了</span></td></tr>
-<tr><td>10</td><td>Spark 実機で動作・処理時間を確かめる</td><td><span class="status todo">未着手</span></td></tr>
+<tr><td>10</td><td>Spark 実機で動作・処理時間を確かめる</td><td><span class="status done">完了</span></td></tr>
 <tr><td>11</td><td>転スラ以外の1本で、1.2秒が妥当か確かめる</td><td><span class="status todo">未着手</span></td></tr></table></div>
 
 <h2>8. 通しの測定結果（2026-12-15・Mac・full.wav）</h2>
@@ -171,6 +171,25 @@
   <li>「お母さん！」47.28秒・「平和だな」86.80秒で、試作と同じ</li>
   <li>「お母さん！ 防空壕は？」は推定配置のまま（37.82〜47.28秒、正解は48.05〜52.19秒）</li>
   <li>全体の処理時間は296秒（声紋の照合なし）</li>
+</ul>
+
+<h2>9. Spark 実機での確認（2026-12-15・commit 3d3ba94）</h2>
+<p>同じ full.wav（ハッシュ一致）を Spark で通し、声紋照合（DB「転スラ」）まで含めて実行した。
+修正前は同日 1:36 に Spark の Web 画面で作られた生成物。</p>
+<table>
+  <tr><th>項目</th><th>修正前</th><th>修正後</th></tr>
+  <tr><td>DTW の有効化</td><td>—</td><td class="verdict-ok">ログに <code>dtw = 1</code>・<code>flash attn = 0</code>・CUDA0 を使用</td></tr>
+  <tr><td>文字起こしの時間</td><td>37.0秒</td><td>51.3秒（+14秒）</td></tr>
+  <tr><td>全工程の時間</td><td>92.4秒</td><td>109.0秒</td></tr>
+  <tr><td>最終字幕の開始が±0.5秒以内</td><td>95 / 167件 (57%)</td><td class="verdict-ok">128 / 168件 (76%)</td></tr>
+  <tr><td>0.5秒を超えて早い / 遅い</td><td>56件 / 16件</td><td>17件 / 23件</td></tr>
+  <tr><td>効果音・音楽の行</td><td>セリフとまとまる行あり</td><td class="verdict-ok">11行すべて独立</td></tr>
+</table>
+<ul>
+  <li>「お母さん！」47.28秒・「平和だな」86.80秒（単独の字幕）で、Mac と同じ</li>
+  <li>Web サーバー（<code>spark-serve.sh</code>）を新しいコードで再起動し、Mac から HTTPS で応答することを確認</li>
+  <li>話者名が修正前と11行で異なった。今回の変更は話者分離・照合に触れておらず、話者分離の結果
+    （話者の数 8→7）が違ったことによる。正解と比べると正しい行は2行増えた</li>
 </ul>
 
 <footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
