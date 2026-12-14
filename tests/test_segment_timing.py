@@ -6,7 +6,7 @@ whisper.cpp の区間は前後の無音やBGMを抱え込むことがある。�
 
 import pytest
 
-from src.config import MIN_SNAPPED_SEGMENT_SEC
+from src.config import MAX_ONSET_REGION_GAP_SEC, MIN_SNAPPED_SEGMENT_SEC
 from src.diarization.segment_timing import (
     snap_segments_to_speech,
     speech_regions_from_diarization,
@@ -137,6 +137,100 @@ class Test異常系:
     def test_時刻が数値でない区間はエラーになる(self):
         with pytest.raises(TypeError, match="時刻が数値ではありません"):
             snap_segments_to_speech([{"start": "10", "end": 30.0}], [(15.0, 20.0)])
+
+
+def _話し始めつき区間(start: float, end: float, onset) -> dict:
+    return {"start": start, "end": end, "text": "本文", "speech_start": onset}
+
+
+class Test話し始めの時刻があるとき:
+    """whisper.cpp の DTW が示す話し始めの目安（speech_start）を使う。"""
+
+    def test_前のセリフの残りに重なっていても次の発話の開始に合わせる(self):
+        segments = [_話し始めつき区間(475.1, 481.32, 479.3)]
+
+        result = snap_segments_to_speech(segments, [(474.03, 475.16), (479.5, 481.32)])
+
+        assert result[0]["start"] == 479.5
+
+    def test_前から続く発話区間より途中で始まる発話区間を優先する(self):
+        # 目安が少し早く、前のセリフの残りのほうに近い場合（実データで発生）
+        segments = [_話し始めつき区間(581.8, 586.47, 582.2)]
+
+        result = snap_segments_to_speech(segments, [(581.53, 582.02), (583.1, 586.47)])
+
+        assert result[0]["start"] == 583.1
+
+    def test_前から続く発話区間しか無ければ開始は変わらない(self):
+        segments = [_話し始めつき区間(10.0, 14.0, 10.4)]
+
+        result = snap_segments_to_speech(segments, [(5.0, 14.0)])
+
+        assert result[0]["start"] == 10.0
+
+    def test_発話の開始がわずかに前なら丸め誤差とみなしてその発話に合わせる(self):
+        # whisper.cpp の時刻は粗いので、同じ発話の開始が少し前に出る（実データで発生）
+        segments = [_話し始めつき区間(383.1, 385.1, 383.2)]
+
+        result = snap_segments_to_speech(segments, [(383.04, 383.85), (384.26, 385.1)])
+
+        assert result[0]["start"] == 383.1
+
+    def test_詰めると短すぎるときは話し始めの時刻だけを使う(self):
+        segments = [_話し始めつき区間(697.06, 699.36, 698.7)]
+
+        result = snap_segments_to_speech(segments, [(699.1, 699.28)])
+
+        assert (result[0]["start"], result[0]["end"]) == (698.7, 699.36)
+
+    def test_発話区間が見つからない区間は話し始めの時刻に合わせる(self):
+        segments = [_話し始めつき区間(30.0, 52.94, 47.28)]
+
+        result = snap_segments_to_speech(segments, [])
+
+        assert (result[0]["start"], result[0]["end"]) == (47.28, 52.94)
+
+    def test_発話区間の開始が遠すぎるときは話し始めの時刻に合わせる(self):
+        segments = [_話し始めつき区間(10.0, 30.0, 15.0)]
+
+        result = snap_segments_to_speech(segments, [(20.0, 30.0)])
+
+        assert result[0]["start"] == 15.0
+
+    def test_発話区間の開始との差が上限ちょうどなら発話区間に合わせる(self):
+        onset = 20.0 - MAX_ONSET_REGION_GAP_SEC
+        segments = [_話し始めつき区間(10.0, 30.0, onset)]
+
+        result = snap_segments_to_speech(segments, [(20.0, 30.0)])
+
+        assert result[0]["start"] == 20.0
+
+    def test_話し始めの時刻が区間より前でも開始は早めない(self):
+        segments = [_話し始めつき区間(10.0, 30.0, 5.0)]
+
+        result = snap_segments_to_speech(segments, [])
+
+        assert result[0]["start"] == 10.0
+
+    def test_話し始めの時刻が区間より後なら元の時刻のまま残る(self):
+        segments = [_話し始めつき区間(10.0, 30.0, 35.0)]
+
+        result = snap_segments_to_speech(segments, [])
+
+        assert (result[0]["start"], result[0]["end"]) == (10.0, 30.0)
+
+    def test_話し始めの時刻が空なら今までどおり最初の発話区間に合わせる(self):
+        segments = [_話し始めつき区間(10.0, 30.0, None)]
+
+        result = snap_segments_to_speech(segments, [(12.0, 13.0), (20.0, 30.0)])
+
+        assert result[0]["start"] == 12.0
+
+    def test_話し始めの時刻が数値でなければエラーになる(self):
+        segments = [_話し始めつき区間(10.0, 30.0, "12.0")]
+
+        with pytest.raises(TypeError, match="話し始めの時刻が数値ではありません"):
+            snap_segments_to_speech(segments, [(12.0, 30.0)])
 
 
 class Test発話区間の取り出し:

@@ -97,3 +97,26 @@ class Test異常系:
 
         assert [r["text"] for r in result] == ["本物", "次の本物"]
         assert result[1]["start"] == 3.0
+
+
+class Test話し始めの時刻:
+    def test_話し始めの時刻が秒に直って入る(self):
+        result = normalize_segments([(3000, 5294, "お母さん")], speech_starts=[4728])
+
+        assert result[0]["speech_start"] == 47.28
+
+    def test_空白の行が落ちても対応はずれない(self):
+        raw = [(0, 100, "  "), (100, 500, "残る行")]
+
+        result = normalize_segments(raw, speech_starts=[50, 300])
+
+        assert result[0]["speech_start"] == 3.0
+
+    def test_話し始めが分からない行にはキーが付かない(self):
+        result = normalize_segments([(0, 100, "本文")], speech_starts=[None])
+
+        assert "speech_start" not in result[0]
+
+    def test_件数が合わなければエラーになる(self):
+        with pytest.raises(ValueError, match="件数"):
+            normalize_segments([(0, 100, "本文")], speech_starts=[1, 2])

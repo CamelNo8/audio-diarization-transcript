@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 発話開始の時刻合わせと効果音行の独立</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>発話開始の時刻合わせと効果音行の独立</h1>
+  <p class="meta">2026-12-15 ／ ステータス: <span class="status doing">実装中</span>（同日承認。4章は「空き時間に表示」に決定）</p>
+</header>
+
+<div class="banner info">
+  <h3>この仕様書でやる2件</h3>
+  <ol>
+    <li><strong>セリフの開始を、実際に話し始めた時刻に合わせる</strong></li>
+    <li><strong><code>[ ]</code> と <code>♪</code> の行を、ほかの行とくっつけない</strong></li>
+  </ol>
+</div>
+
+<h2>1. 原因</h2>
+<table>
+  <tr><th>症状</th><th>原因</th></tr>
+  <tr><td>「俺どうなってるの」が3.7秒早い など</td><td>Whisper の区間は前の無音を含む。<code>segment_timing.py</code> が声のある区間へ詰めているが、前のセリフの終わりが少しでも重なると「もう声がある」と判断して詰めない。1秒以上早い25行のうち21行がこれ</td></tr>
+  <tr><td>「お母さん」が18秒早い</td><td>話者分離が、炎の音に重なった叫び声を検出できていない。詰める先が無く、Whisper の 30.00 秒がそのまま残る</td></tr>
+  <tr><td>「[街のざわめき] 平和だな」と1行になる</td><td><code>normalize_text</code> が比較のときに <code>[ ]</code> の中身を消す。つないでも類似度が下がらず、長い組み合わせへの加点だけ付くので、つないだほうが選ばれる。11行中5行で発生</td></tr>
+</table>
+
+<h2>2. セリフの開始時刻</h2>
+<p>Whisper の <strong>DTW</strong>（モデルが音のどこに注目したかから、単語ごとの時刻を割り出す機能）で話し始めの目安を取り、話者分離の「声のある区間」と組み合わせる。追加のライブラリは不要。</p>
+<h3>規則</h3>
+<ol>
+  <li>重なる「声のある区間」のうち、<strong>開始が DTW の時刻に最も近いもの</strong>を選び、その開始に合わせる。前から続いている区間（開始が0.1秒より前）は前のセリフの残りのことが多いので、途中で始まる区間が無いときだけ候補にする</li>
+  <li>近い区間が無い（差が <strong>1.2秒</strong> を超える）、または重なる区間が無いときは、DTW の時刻を使う</li>
+  <li>合わせた結果が0.3秒未満になるときは、DTW の時刻だけを使う</li>
+  <li>DTW が使えないモデルでは、今までどおりの詰め方にする</li>
+  <li>開始は Whisper の区間の外へは出さない。終了時刻の決め方は変えない</li>
+</ol>
+<h3>試作の結果（転スラ第1話・正解字幕と行頭がそろう202行）</h3>
+<table>
+  <tr><th>方式</th><th>±0.5秒以内</th><th>1秒以上早い</th><th>1秒以上遅い</th><th>ずれの平均（絶対値）</th></tr>
+  <tr><td>今の方式</td><td>125行 (62%)</td><td>21行</td><td>3行</td><td>0.63秒</td></tr>
+  <tr><td>前のセリフの残りを無視するだけ</td><td>170行 (84%)</td><td>8行</td><td>3行</td><td>0.42秒</td></tr>
+  <tr><td>DTW だけ</td><td>167行 (83%)</td><td>4行</td><td>2行</td><td>0.36秒</td></tr>
+  <tr><td><strong>採用: 区間＋DTW（1.2秒）</strong></td><td class="verdict-ok">173行 (86%)</td><td class="verdict-ok">3行</td><td>4行</td><td class="verdict-ok">0.32秒</td></tr>
+</table>
+<p><strong>実装後（2026-12-15）:</strong> 同じデータを実装したコードに通すと、±0.5秒以内 <strong>175行 (87%)</strong>・1秒以上早い 3行・1秒以上遅い 3行・平均 0.31秒。0.1秒の許容と0.3秒未満の扱いは、この確認で見つかった取りこぼしを直すために足した。</p>
+<table>
+  <tr><th>行</th><th>Whisper のまま</th><th>採用方式</th><th>正解</th></tr>
+  <tr><td>お母さん</td><td>30.00秒</td><td>47.28秒</td><td>48.05秒</td></tr>
+  <tr><td>平和だな</td><td>60.00秒</td><td>86.80秒</td><td>86.85秒</td></tr>
+</table>
+<div class="banner warn">
+  <h3>この数値の限界</h3>
+  <ul>
+    <li>1.2秒は<strong>この1話だけ</strong>で決めた値。0.8秒だと「平和だな」が85.84秒になり1秒早くなる。別の番組でも確かめる必要がある</li>
+    <li>話者分離の区間は、同じ音源の2026-11-24の結果を使った</li>
+    <li>DTW は <code>flash_attn</code>（計算を速くする設定）と同時に使えない。Mac の文字起こしは今回218秒（2026-12-07の記録は127秒）。認識文も少し変わる（一致率98%）。<strong>Spark での動作と速度は未確認</strong></li>
+  </ul>
+</div>
+
+<h2>3. 効果音・音楽の行</h2>
+<table>
+  <tr><th>行の種類</th><th>扱い</th></tr>
+  <tr><td><code>[街のざわめき]</code>・<code>♬</code> のように、<code>[ ]</code> や音符だけの行</td><td>必ず1行で独立。音声認識との対応付けにも使わない</td></tr>
+  <tr><td><code>♪ 歌詞</code> のように音符で始まる行</td><td>ほかの行とつながない。歌が認識されていれば、その行だけで対応付ける</td></tr>
+  <tr><td>ふつうのセリフ</td><td>今までどおり3行までつなぐ。効果音の行はまたがない</td></tr>
+</table>
+<p>試作では、くっついていた5行すべてが独立した。セリフの「平和だな」は 86.80秒開始のまま。</p>
+
+<h2>4. 効果音の行の表示時間 <span class="status done">決定</span></h2>
+<p><strong>前後の空き時間いっぱいに表示する（今までどおり）。秒数の上限は設けない。</strong>ただし、次の字幕とは必ず別の行にする。</p>
+<p>効果音は音声認識に出ないので本当の時刻は分からない。「最長4秒・次の行の直前」の案は、正解字幕で確かめると番組によって当てはまらないため採用しなかった。この決定により <code>[街のざわめき]</code> は「お母さん！」の終わりから「平和だな」の始まりまで表示される。時刻は対応表CSVで直せる。</p>
+
+<h2>5. 触るファイル</h2>
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/whisper_backends/token_timing.py</code>（新規）</td><td>モデル名から DTW の設定を選ぶ。区間ごとに話し始めの時刻を取り出す</td></tr>
+  <tr><td><code>src/whisper_backends/backend.py</code> / <code>segments.py</code></td><td>DTW を有効にし、区間に話し始めの時刻を持たせる</td></tr>
+  <tr><td><code>src/diarization/segment_timing.py</code></td><td>2章の規則で開始時刻を選ぶ</td></tr>
+  <tr><td><code>src/subtitle/sound_effects.py</code>（新規）</td><td>効果音・音楽の行かどうかの判定</td></tr>
+  <tr><td><code>src/subtitle/ngram.py</code> / <code>src/matching.py</code></td><td>効果音の行をつながず、対応付けから外す</td></tr>
+  <tr><td><code>src/config.py</code> / <code>README.md</code></td><td>定数（1.2秒・0.1秒）と説明を追加</td></tr>
+</table>
+
+<h2>6. やらないこと・残る課題</h2>
+<ul>
+  <li><strong>「お母さん！ 防空壕は？」の時刻</strong>: Whisper が「防空壕は」を認識していないため、独立後は推定配置のまま残る（「お母さん！」のほうは2章で直る）</li>
+  <li>「ひっ！」など、認識されなかった短い声の時刻</li>
+  <li>「田村！ あっ！ うわ〜！」が後ろの「先輩!」に誤って対応する件</li>
+  <li>字幕の終了時刻（正解より約0.6秒早い）</li>
+</ul>
+
+<h2>7. ToDo</h2>
+<div class="phase"><h3>フェーズ1: 効果音の行を独立させる</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（<code>[ ]</code>・♬ だけの行はつながない／効果音をまたがない／「♪ 歌詞」は単独で対応付く／文中の <code>[ ]</code> はセリフのまま）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td><code>sound_effects.py</code> を実装し、つなぐ処理と対応付けに組み込む</td><td><span class="status done">完了</span></td></tr>
+<tr><td>3</td><td>空き時間に表示され、次の字幕と別の行になることを、対応表までのテストで確かめる</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ2: セリフの開始時刻</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>4</td><td>失敗するテストを書く（前のセリフの残りを無視／区間が無ければ DTW／1.2秒ちょうど／DTW 無しは従来どおり／区間の外へ出ない／不正な時刻）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>5</td><td><code>segment_timing.py</code> を実装する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td><code>token_timing.py</code> を実装し、DTW を有効にする（モデル呼び出しはモック）</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ3: 仕上げ</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>7</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>8</td><td>README を更新する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>9</td><td>Mac で <code>full.wav</code> を通しで流し、<code>subtitle_timing.py</code> で改善幅を測る</td><td><span class="status done">完了</span></td></tr>
+<tr><td>10</td><td>Spark 実機で動作・処理時間を確かめる</td><td><span class="status todo">未着手</span></td></tr>
+<tr><td>11</td><td>転スラ以外の1本で、1.2秒が妥当か確かめる</td><td><span class="status todo">未着手</span></td></tr></table></div>
+
+<h2>8. 通しの測定結果（2026-12-15・Mac・full.wav）</h2>
+<p>音声の入力から字幕SRTまで本体のコードで流し、<code>src/evaluation/subtitle_timing.py</code> で測った。修正前は同日に Spark で作られた生成物。</p>
+<table>
+  <tr><th>最終字幕</th><th>修正前</th><th>修正後</th></tr>
+  <tr><td>開始が±0.5秒以内</td><td>95 / 167件 (57%)</td><td class="verdict-ok">131 / 169件 (78%)</td></tr>
+  <tr><td>0.5秒を超えて早い</td><td>56件</td><td class="verdict-ok">15件</td></tr>
+  <tr><td>0.5秒を超えて遅い</td><td>16件</td><td class="verdict-ng">23件</td></tr>
+  <tr><td>ばらつき（標準偏差）</td><td>1.61秒</td><td>1.41秒</td></tr>
+</table>
+<ul>
+  <li>効果音・音楽の11行は、すべて独立した字幕になった</li>
+  <li>「お母さん！」47.28秒・「平和だな」86.80秒で、試作と同じ</li>
+  <li>「お母さん！ 防空壕は？」は推定配置のまま（37.82〜47.28秒、正解は48.05〜52.19秒）</li>
+  <li>全体の処理時間は296秒（声紋の照合なし）</li>
+</ul>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

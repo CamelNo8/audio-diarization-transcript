@@ -115,6 +115,19 @@ class Test正常系:
 
         assert [m.model for m in 偽モデル.instances] == ["large-v3", "small"]
 
+    def test_話し始めの時刻がセグメントに付く(self, 偽モデル, monkeypatch):
+        monkeypatch.setattr(backend, "read_speech_starts", lambda model, count: [80])
+
+        result = backend.transcribe_full(Path("audio.wav"))
+
+        assert result["segments"][0]["speech_start"] == 0.8
+
+    def test_単語ごとの時刻を出す設定で読み込む(self, 偽モデル):
+        backend.transcribe_full(Path("audio.wav"), model_id="large-v3")
+
+        context_params = 偽モデル.instances[0].kwargs["context_params"]
+        assert context_params["dtw_token_timestamps"] is True
+
 
 class Test境界値:
     def test_セグメントが無ければ空のリストが返る(self, 偽モデル):

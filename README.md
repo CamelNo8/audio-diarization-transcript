@@ -272,6 +272,10 @@ uv run python main.py 対象の会議録音.mp4
 6. 文字起こしの各区間を、2. で見つけた**発話区間の内側へ詰める**。whisper.cpp は区間の端に
    前後の無音や BGM を抱え込むことがあるため（`src/diarization/segment_timing.py`）。
    縮めるだけで伸ばさないので、分離が小さい声を取りこぼしても字幕は広がりません。
+   **開始時刻は、whisper.cpp の DTW**（モデルが音のどこに注目したかから単語ごとの時刻を
+   割り出す機能）が示す話し始めに最も近い発話区間に合わせます。差が
+   `MAX_ONSET_REGION_GAP_SEC`（既定 1.2 秒）を超えるか、発話区間が無いときは DTW の時刻を
+   使います。モデルを `.bin` のパスで直接指定した場合は DTW を使わず、最初の発話区間に合わせます。
 
 ### 出力例（`result.csv`）
 
@@ -605,6 +609,7 @@ audio-diarization-transcript/
 │   │   ├── model_ids.py        #   モデル指定 → ggml モデル名
 │   │   ├── model_files.py      #   ggml モデルの置き場の解決
 │   │   ├── segments.py         #   セグメント時刻の正規化
+│   │   ├── token_timing.py     #   DTW による話し始めの時刻の取り出し
 │   │   ├── hallucination.py    #   幻聴フレーズの除外
 │   ├── subtitle/               # 窓口3・4 の中身（対応付けのアルゴリズム）
 │   │   ├── loader.py           #   台本CSV / SRT の読み込み

@@ -4,7 +4,9 @@ macOS・Linux(CUDA)・Windows をこの1実装で見る。GPU の使い分けは
 行う（Metal / CUDA があれば使い、無ければ CPU に落ちる）ので、呼び出し側は
 デバイスを意識しない。
 
-戻り値は ``{"segments": [{"start", "end", "text"}, ...]}``。時刻の秒換算と
+戻り値は ``{"segments": [{"start", "end", "text"}, ...]}``。話し始めの目安が
+分かるセグメントには ``"speech_start"`` も付く
+（:mod:`src.whisper_backends.token_timing`）。時刻の秒換算と
 逆行・長さゼロの手当ては :mod:`src.whisper_backends.segments` に任せる。
 """
 
@@ -23,6 +25,7 @@ from src.config import (
 from src.whisper_backends.model_files import resolve_model_dir
 from src.whisper_backends.model_ids import to_ggml_model_name
 from src.whisper_backends.segments import normalize_segments
+from src.whisper_backends.token_timing import dtw_context_params, read_speech_starts
 
 logger = get_logger(__name__)
 
@@ -55,7 +58,8 @@ def transcribe_full(
         language: 言語コード（例: ``ja``）。
 
     Returns:
-        ``{"segments": [{"start", "end", "text"}, ...]}``。
+        ``{"segments": [{"start", "end", "text"}, ...]}``。話し始めの目安が
+        分かるセグメントには ``"speech_start"``（秒）も付く。
 
     Raises:
         ImportError: pywhispercpp が導入されていない場合。
@@ -68,7 +72,8 @@ def transcribe_full(
 
     return {
         "segments": normalize_segments(
-            (segment.t0, segment.t1, segment.text) for segment in raw_segments
+            ((segment.t0, segment.t1, segment.text) for segment in raw_segments),
+            speech_starts=read_speech_starts(model, len(raw_segments)),
         )
     }
 
@@ -100,7 +105,7 @@ def _get_model(ggml_model: str) -> Any:
         ggml_model,
         models_dir=str(models_dir),
         params_sampling_strategy=WHISPER_CPP_SAMPLING_STRATEGY,
-        context_params={"use_gpu": True},
+        context_params={"use_gpu": True, **dtw_context_params(ggml_model)},
         greedy={"best_of": WHISPER_CPP_BEST_OF},
         **WHISPER_CPP_DECODE_PARAMS,
     )

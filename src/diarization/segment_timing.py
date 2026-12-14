@@ -4,15 +4,23 @@ whisper.cpp は区間の端に前後の無音やBGMを抱え込むことがあ�
 「60.00〜87.58秒に『平和だな』4文字だけ」のような区間が出る）。話者分離は
 人が話している区間だけを返すので、端の時刻はそちらのほうが正確。
 
+ただし、前のセリフの終わりが少しでも重なっていると「もう話している」ように見え、
+炎の音などに重なった声は話者分離が取りこぼす。そこで whisper.cpp の DTW が示す
+話し始めの目安（``speech_start``）で、どの発話区間に合わせるかを決める。
+
 **縮めるだけで伸ばさない。** 話者分離が小さい声を取りこぼしたときに、
 聞こえていない所へ字幕を広げてしまわないため。
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Optional, Sequence
 
-from src.config import MIN_SNAPPED_SEGMENT_SEC
+from src.config import (
+    MAX_ONSET_REGION_GAP_SEC,
+    MIN_SNAPPED_SEGMENT_SEC,
+    REGION_START_TOLERANCE_SEC,
+)
 
 
 def speech_regions_from_diarization(diarization: Any) -> list[tuple[float, float]]:
@@ -38,11 +46,17 @@ def snap_segments_to_speech(
 ) -> list[dict[str, Any]]:
     """各区間の開始・終了を、重なる発話区間の内側へ詰める。
 
-    重なる発話区間が無い区間、詰めると :data:`MIN_SNAPPED_SEGMENT_SEC` より
-    短くなる区間は、元の時刻のまま返す。
+    ``speech_start`` を持つ区間は、開始がそれに最も近い発話区間に合わせる。
+    差が :data:`MAX_ONSET_REGION_GAP_SEC` を超えるか、重なる発話区間が無ければ
+    ``speech_start`` そのものを開始にする。持たない区間は最初の発話区間に合わせる。
+
+    発話区間に詰めると :data:`MIN_SNAPPED_SEGMENT_SEC` より短くなる区間は、
+    開始を ``speech_start`` に合わせるだけにする。それも使えない区間と、
+    手がかりが何も無い区間は、元の時刻のまま返す。
 
     Args:
         segments: ``{"start": 秒, "end": 秒, ...}`` の並び。書き換えない。
+            ``"speech_start"``（話し始めの目安、秒）は省略可。
         speech_regions: ``(開始秒, 終了秒)`` のリスト。
 
     Returns:
@@ -64,16 +78,59 @@ def _snap_one(
     overlapped = [
         region for region in speech_regions if region[1] > start and region[0] < end
     ]
-    if not overlapped:
+    speech_start = _speech_start_of(segment)
+    if not overlapped and speech_start is None:
         return dict(segment)
 
     # 伸ばさないので、内側へ動かす方向だけを採用する
-    snapped_start = max(start, min(region[0] for region in overlapped))
-    snapped_end = min(end, max(region[1] for region in overlapped))
-    if snapped_end - snapped_start < MIN_SNAPPED_SEGMENT_SEC:
-        return dict(segment)
+    snapped_start = _choose_start(start, overlapped, speech_start)
+    snapped_end = min(end, max((region[1] for region in overlapped), default=end))
+    if snapped_end - snapped_start >= MIN_SNAPPED_SEGMENT_SEC:
+        return {**segment, "start": snapped_start, "end": snapped_end}
 
-    return {**segment, "start": snapped_start, "end": snapped_end}
+    # 発話区間が短すぎて使えなくても、話し始めが分かれば前の無音は除ける
+    if speech_start is not None and end - speech_start >= MIN_SNAPPED_SEGMENT_SEC:
+        return {**segment, "start": max(start, speech_start)}
+    return dict(segment)
+
+
+def _choose_start(
+    start: float,
+    overlapped: Sequence[tuple[float, float]],
+    speech_start: Optional[float],
+) -> float:
+    """発話区間と話し始めの目安から、区間の開始を決める。``start`` より早くはしない。"""
+    if speech_start is None:
+        return max(start, min(region[0] for region in overlapped))
+
+    # 区間より前から続く発話は前のセリフの残りのことが多いので、
+    # 途中で始まる発話が無いときだけ候補にする
+    candidates = [
+        max(start, region[0])
+        for region in overlapped
+        if region[0] >= start - REGION_START_TOLERANCE_SEC
+    ]
+    if not candidates and overlapped:
+        candidates = [start]
+
+    nearest = min(candidates, key=lambda c: abs(c - speech_start), default=None)
+    if nearest is not None and abs(nearest - speech_start) <= MAX_ONSET_REGION_GAP_SEC:
+        return nearest
+    return max(start, speech_start)
+
+
+def _speech_start_of(segment: dict[str, Any]) -> Optional[float]:
+    """話し始めの目安を取り出して検証する。無ければ ``None``。
+
+    Raises:
+        TypeError: 数値でない場合。
+    """
+    speech_start = segment.get("speech_start")
+    if speech_start is None:
+        return None
+    if isinstance(speech_start, bool) or not isinstance(speech_start, (int, float)):
+        raise TypeError(f"話し始めの時刻が数値ではありません: {speech_start}")
+    return float(speech_start)
 
 
 def _validate_times(segment: dict[str, Any]) -> tuple[float, float]:
