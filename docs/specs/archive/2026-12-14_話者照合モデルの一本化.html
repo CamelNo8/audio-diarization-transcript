@@ -59,7 +59,7 @@
 
 <header class="page">
   <h1>話者照合モデルの一本化（wespeaker-voxceleb-resnet34-LM）</h1>
-  <p class="meta">2026-12-14 ／ ステータス: <span class="status doing">実機確認まで完了／しきい値の再設定だけ判断待ち</span> ／ 2026-12-14 追記: 実機でしきい値 0.7 は緩すぎると判明（5章）</p>
+  <p class="meta">2026-12-14 ／ ステータス: <span class="status done">完了</span> ／ 2026-12-14 追記: 実機の結果を受けて既定しきい値を 0.6 に再設定（5章・7章）</p>
 </header>
 
 <div class="banner info">
@@ -109,9 +109,9 @@
 <table>
   <tr><th>定数</th><th>変更前</th><th>変更後</th></tr>
   <tr><td><code>DEFAULT_EMBEDDING_MODEL</code></td><td><code>pyannote/embedding</code></td><td><code>pyannote/wespeaker-voxceleb-resnet34-LM</code></td></tr>
-  <tr><td><code>DEFAULT_SPEAKER_THRESHOLD</code></td><td><code>0.5</code></td><td><code>0.7</code></td></tr>
+  <tr><td><code>DEFAULT_SPEAKER_THRESHOLD</code></td><td><code>0.5</code></td><td><code>0.6</code>（当初 0.7 で入れたが、5章の実測を受けて 0.6 に再設定）</td></tr>
 </table>
-<p>しきい値を上げるのは、<code>speaker-diarization-3.1</code> が wespeaker に使っているクラスタリング閾値（0.7045）に合わせるため。Unknown に落ちる数が減る。</p>
+<p>当初は <code>speaker-diarization-3.1</code> が wespeaker に使っているクラスタリング閾値（0.7045）に合わせて 0.7 にしたが、5章の実機検証で緩すぎることが分かったため <strong>0.6</strong> に再設定した。</p>
 
 <div class="banner warn">
   <h3>しきい値 0.7 で起きうること</h3>
@@ -177,6 +177,7 @@
     <tr><td>4</td><td>既存テスト全件と <code>ruff</code> を通す（出力を提示）</td><td><span class="status done">完了</span></td></tr>
     <tr><td>5</td><td>Spark 実機で新モデルのロードと照合を確認（学内ネットに戻ってから）</td><td><span class="status done">完了</span></td></tr>
     <tr><td>6</td><td>評価実験で <code>speaker_distances.csv</code> を見て、しきい値 0.7 の妥当性を確かめる</td><td><span class="status done">完了</span></td></tr>
+    <tr><td>7</td><td>実測を受けて既定しきい値を 0.6 に再設定し、テストと <code>ruff</code> を通す</td><td><span class="status done">完了</span></td></tr>
   </table>
 </div>
 
@@ -230,10 +231,18 @@
 長さ0の字幕     0件</code></pre>
 <p>長さ0の字幕が 0 件になっており、<code>9fcd691</code> で直した不具合は実機でも再発していない。</p>
 
-<h2>6. 残っている判断</h2>
+<h2>6. しきい値の再設定（2026-12-14）</h2>
+<p>5-3 の結果を受けて、既定しきい値を <strong>0.7 → 0.6</strong> に変更した。変更箇所は 2-1・2-2 と同じ3ファイル。
+既存テスト 654件と <code>ruff</code> は通過。</p>
+<p>この材料では「正しい名前 6 / 誤った名前 0 / Unknown 1」となり、誤ラベル 90 行が解消する。
+Unknown に落ちる SPEAKER_02（沢渡・距離 0.501 では当たっていたが 4行）は、Web UI の事後ラベル付けで拾う。</p>
+
+<h2>7. 残っている課題（この仕様書の対象外）</h2>
 <ul>
-  <li><strong>既定しきい値を 0.7 → 0.6 にするか</strong>（5-3 の結果から推奨）。</li>
-  <li><strong>三上の登録音声を録り直すか</strong>（SPEAKER_05 が三上に寄らない件）。</li>
+  <li><strong>三上の登録音声を録り直す</strong> … SPEAKER_05（90行）が三上に寄らず、距離 0.782 と遠い。
+  <code>三上.wav</code> が作中の三上の声を代表できていない疑いがある。</li>
+  <li><strong>マージン判定の追加</strong> … SPEAKER_02（+0.102）と SPEAKER_05（+0.109）はどちらも2位との差が小さく、
+  「迷っている」状態だった。距離だけでなく差も見れば、この2件をしきい値によらず弾ける。</li>
 </ul>
 
 <footer class="page">

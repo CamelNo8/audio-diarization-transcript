@@ -249,7 +249,7 @@ uv run python main.py 対象の会議録音.mp4
 | `audio_file_path` | **[必須]** 処理対象の音声/動画ファイルのパス | (なし) |
 | `--registry_dir` | 音声特徴の登録用ディレクトリ（直下の対応音声を自動登録、話者名 = ファイル名 stem） | None |
 | `--output_csv_path` | 出力 CSV のパス | 自動生成（現在時刻） |
-| `--threshold` | 話者一致判定のしきい値。これより距離が遠いと Unknown 扱い | 0.7 |
+| `--threshold` | 話者一致判定のしきい値。これより距離が遠いと Unknown 扱い | 0.6 |
 | `--num_speakers` | 既知の総話者数（指定すると精度向上） | None（自動推定） |
 | `--hf_token` | Hugging Face トークン（`.env` より優先） | `.env` の値 |
 | `--embedding_model` | 話者照合に使うモデル | pyannote/wespeaker-voxceleb-resnet34-LM |
@@ -261,7 +261,7 @@ uv run python main.py 対象の会議録音.mp4
 1. `--registry_dir` 内の各音声から音声特徴（埋め込みベクトル）を抽出・正規化してメモリに保持（各音声は前後 0.5 秒トリミング）。
 2. 対象音声を pyannote で話者分離し、各クラスター（声のまとまり）で最も長い発話区間を抽出。
 3. その区間から音声特徴を抽出し、登録済みの音声特徴とのコサイン距離を計算、最近傍の登録話者を候補とする。
-4. 候補との距離が `--threshold`（既定 0.7）以下ならその名前を割り当て、超えれば `Unknown_X` 扱い。
+4. 候補との距離が `--threshold`（既定 0.6）以下ならその名前を割り当て、超えれば `Unknown_X` 扱い。
 5. 文字起こしの各区間を、2. で見つけた**発話区間の内側へ詰める**。whisper.cpp は区間の端に
    前後の無音や BGM を抱え込むことがあるため（`src/diarization/segment_timing.py`）。
    縮めるだけで伸ばさないので、分離が小さい声を取りこぼしても字幕は広がりません。
