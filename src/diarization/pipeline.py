@@ -15,7 +15,7 @@ from src.diarization.torch_compat import patch_torch_load
 
 patch_torch_load()
 
-from pyannote.audio import Pipeline  # noqa: E402
+from pyannote.audio import Model, Pipeline  # noqa: E402
 
 from src.common.logging import get_logger  # noqa: E402
 
@@ -96,3 +96,29 @@ def unwrap_diarization(result: Any) -> Any:
     if hasattr(result, "speaker_diarization"):
         return result.speaker_diarization
     return result
+
+
+def extract_embedding_model(pipeline: Any) -> tuple[str, Model]:
+    """話者分離パイプラインが内部で使う埋め込みモデルを取り出す。
+
+    話者照合でも同じモデルを使えば、読み込みが1回で済み、
+    「分離が同一話者とみなす基準」と「照合の基準」も揃う。
+
+    Args:
+        pipeline: 読み込み済みの話者分離パイプライン。
+
+    Returns:
+        ``(埋め込みモデル名, 埋め込みモデル)``。モデルはパイプラインと共有する。
+
+    Raises:
+        ValueError: 埋め込みが pyannote のモデルでない場合（speechbrain 等）。
+    """
+    name = str(getattr(pipeline, "embedding", ""))
+    model = getattr(getattr(pipeline, "_embedding", None), "model_", None)
+    if not isinstance(model, Model):
+        raise ValueError(
+            f"話者分離モデルの埋め込み {name!r} は pyannote のモデルではないため、"
+            "話者照合に使えません。"
+            "pyannote の埋め込みを使う話者分離モデルを指定してください。"
+        )
+    return name, model

@@ -20,7 +20,6 @@ from src.common.logging import get_logger
 from src.common.stage_tracker import STATUS_PENDING, StageTracker
 from src.config import (
     DEFAULT_DIARIZATION_MODEL,
-    DEFAULT_EMBEDDING_MODEL,
     DEFAULT_SPEAKER_THRESHOLD,
     DEFAULT_TRANSCRIPTION_SRT_NAME,
     DEFAULT_WHISPER_MODEL,
@@ -72,7 +71,6 @@ class TranscriptionOptions:
     output_srt_name: str = Form(DEFAULT_TRANSCRIPTION_SRT_NAME)
     threshold: float = Form(DEFAULT_SPEAKER_THRESHOLD)
     num_speakers: str = Form("")
-    embedding_model: str = Form(DEFAULT_EMBEDDING_MODEL)
     whisper_quality: str = Form("")  # "large-v3" / "medium" / "small" / "__custom__"
     whisper_custom_model: str = Form("")
     pyannote_model_id: str = Form(DEFAULT_DIARIZATION_MODEL)
@@ -300,7 +298,7 @@ def _run_transcription(
         identifier = load_verifier(
             run.registry_dir,
             hf_token=run.hf_token,
-            model_name=run.options.embedding_model,
+            diarization_model_id=run.options.pyannote_model_id,
             threshold=run.options.threshold,
         )
 
@@ -338,7 +336,7 @@ def _initial_job(run: _TranscriptionRun) -> Dict[str, Any]:
         "status": jobs.STATUS_RUNNING,
         "db_name": run.registry_dir.name if run.registry_dir is not None else None,
         "threshold": run.options.threshold,
-        "embedding_model": run.options.embedding_model,
+        "diarization_model": run.options.pyannote_model_id,
         "clusters": [],
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }

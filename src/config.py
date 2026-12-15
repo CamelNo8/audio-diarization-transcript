@@ -85,13 +85,9 @@ TARGET_CHANNELS = 1
 #: 下げるほど Unknown が増え、上げるほど別人を同一話者と誤判定しやすくなる。
 DEFAULT_SPEAKER_THRESHOLD = 0.6
 
-#: 話者エンベディング抽出モデル。
-#: DEFAULT_DIARIZATION_MODEL が内部のクラスタリングで使っているモデルと同じものを
-#: 指定し、「分離が同一話者とみなす基準」と「照合が同一話者と判定する基準」を
-#: 揃えている。
-DEFAULT_EMBEDDING_MODEL = "pyannote/wespeaker-voxceleb-resnet34-LM"
-
-#: 話者分離（ダイアライゼーション）パイプライン
+#: 話者分離（ダイアライゼーション）パイプライン。
+#: 話者照合も、この中の埋め込みモデル（wespeaker-voxceleb-resnet34-LM）を借りて使う。
+#: 読み込みが1回で済み、「分離が同一話者とみなす基準」と「照合の基準」も揃う。
 DEFAULT_DIARIZATION_MODEL = "pyannote/speaker-diarization-3.1"
 
 #: クラスタ内の各区間から埋め込みを取るのに必要な最短の長さ（秒）。

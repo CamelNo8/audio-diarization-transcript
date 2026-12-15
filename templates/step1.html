@@ -130,11 +130,6 @@
                 <p class="dads-help">空欄なら自動で推定します。分かっている場合は入れると精度が上がります。</p>
             </div>
             <div class="dads-field">
-                <label class="dads-label" for="embedding-model">音声特徴の埋め込みモデル</label>
-                <input class="dads-input dads-input--sm" type="text" id="embedding-model" name="embedding_model"
-                       value="pyannote/wespeaker-voxceleb-resnet34-LM">
-            </div>
-            <div class="dads-field">
                 <label class="dads-label" for="whisper-quality-select">Whisper モデルの品質</label>
                 <select class="dads-select dads-select--sm" id="whisper-quality-select" name="whisper_quality"
                         onchange="toggleWhisperCustom()">
@@ -151,7 +146,7 @@
                 <p class="dads-help">ggml モデルファイル(.bin)のパスも指定できます。</p>
             </div>
             <div class="dads-field">
-                <label class="dads-label" for="pyannote-model-id">話者分離モデル</label>
+                <label class="dads-label" for="pyannote-model-id">話者分離・照合モデル</label>
                 <input class="dads-input dads-input--sm" type="text" id="pyannote-model-id" name="pyannote_model_id"
                        value="pyannote/speaker-diarization-3.1">
             </div>

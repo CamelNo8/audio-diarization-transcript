@@ -70,7 +70,7 @@ class Test未知話者のラベル付け:
                 "srt_filename": srt_path.name,
                 "db_name": None,
                 "threshold": 0.5,
-                "embedding_model": "pyannote/embedding",
+                "diarization_model": "テスト/分離モデル",
                 "clusters": [
                     {
                         "cluster_id": "0",
@@ -129,6 +129,19 @@ class Test未知話者のラベル付け:
         assert (話者入りDB / "花子.wav").is_file()
         assert job["clusters"][0]["resolved"] is True
         assert job["db_name"] == "テストDB"
+
+    def test_再照合はジョブに記録された話者分離モデルで行う(
+        self, client, 未解決ジョブ, 話者入りDB, 話者照合をモックにする
+    ):
+        client.post(
+            f"/unknowns/{未解決ジョブ}/label/0",
+            data={"speaker_name": "花子", "db_name": "テストDB"},
+        )
+
+        assert (
+            話者照合をモックにする.load_kwargs["diarization_model_id"]
+            == "テスト/分離モデル"
+        )
 
     def test_ラベル付け済みのクラスタは再度ラベル付けできない(
         self, client, 未解決ジョブ, 話者入りDB, 話者照合をモックにする
@@ -235,7 +248,7 @@ class Test切り出し範囲の指定:
                 "srt_path": None,
                 "db_name": None,
                 "threshold": 0.5,
-                "embedding_model": "pyannote/embedding",
+                "diarization_model": "テスト/分離モデル",
                 "clusters": [
                     {
                         "cluster_id": "0",

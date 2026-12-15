@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pyannote.core import Segment
 
+from src.config import DEFAULT_DIARIZATION_MODEL
+
 from src import speaker_verification
 
 
@@ -48,3 +50,17 @@ class Test区間の照合:
         割り当て = speaker_verification.verify_segments(分離結果, None, None)
 
         assert 割り当て.segments["SPEAKER_00"] == Segment(3.0, 8.0)
+
+
+class Test照合器の読み込み:
+    def test_既定では話者分離と同じモデルで照合器を作る(
+        self, tmp_path, 話者照合をモックにする
+    ):
+        (tmp_path / "太郎.wav").write_bytes(b"RIFF")
+
+        speaker_verification.load_verifier(tmp_path, hf_token="t")
+
+        assert (
+            話者照合をモックにする.load_kwargs["diarization_model_id"]
+            == DEFAULT_DIARIZATION_MODEL
+        )

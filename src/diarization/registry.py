@@ -1,8 +1,9 @@
 """声紋登録ディレクトリの読み取りと、話者識別器のプロセス内キャッシュ。
 
-識別器（pyannote の埋め込みモデル）の初期化は重いため、モデル名ごとに1つだけ
-作って使い回す。使い回す際は登録済みの話者をいったん空にして、呼び出しごとの
-登録内容が混ざらないようにする。
+識別器は、話者分離パイプラインが内部で持つ埋め込みモデルを借りて作る。
+同じモデルを2回読み込まず、分離と照合で「同一話者」の基準も揃うため。
+識別器は話者分離モデルごとに1つだけ作って使い回す。使い回す際は登録済みの
+話者をいったん空にして、呼び出しごとの登録内容が混ざらないようにする。
 """
 
 from __future__ import annotations
@@ -11,6 +12,11 @@ import os
 from pathlib import Path
 
 from src.common.logging import get_logger
+from src.diarization.pipeline import (
+    extract_embedding_model,
+    get_cached_pipeline,
+    select_device,
+)
 from src.diarization.speaker_identifier import SpeakerIdentifier
 
 logger = get_logger(__name__)
@@ -29,7 +35,7 @@ SUPPORTED_REGISTRY_EXTENSIONS = {
     ".wma",
 }
 
-#: モデル名 → 初期化済みの識別器
+#: 話者分離モデルID → 初期化済みの識別器
 _SPEAKER_IDENTIFIER_CACHE: dict[str, SpeakerIdentifier] = {}
 
 #: Hugging Face のオフライン取得を制御する環境変数。
@@ -37,49 +43,63 @@ _HF_HUB_OFFLINE = "HF_HUB_OFFLINE"
 
 
 def get_cached_speaker_identifier(
-    model_name: str, hf_token: str, threshold: float
+    diarization_model_id: str, hf_token: str, threshold: float
 ) -> SpeakerIdentifier:
-    """識別器を取得する（同じモデル名なら初期化済みのものを再利用する）。
+    """識別器を取得する（同じ話者分離モデルなら初期化済みのものを再利用する）。
 
     Args:
-        model_name: 埋め込みモデル名。
+        diarization_model_id: 話者分離モデルID。この中の埋め込みモデルで照合する。
         hf_token: Hugging Face アクセストークン。
         threshold: 話者一致判定のコサイン距離しきい値。
 
     Returns:
         登録話者が空の状態にリセットされた識別器。
+
+    Raises:
+        ValueError: Hugging Face トークンが空の場合。
     """
-    cached = _SPEAKER_IDENTIFIER_CACHE.get(model_name)
+    cached = _SPEAKER_IDENTIFIER_CACHE.get(diarization_model_id)
     if cached is not None:
         cached.threshold = threshold
         cached.registry_embeddings = {}
         cached.unknown_counter = 1
         return cached
 
-    _SPEAKER_IDENTIFIER_CACHE[model_name] = _create_identifier(
-        model_name, hf_token, threshold
+    if not hf_token:
+        raise ValueError(
+            "Hugging Face トークンが未設定です。"
+            "環境変数 HF_TOKEN か --hf_token で指定してください。"
+        )
+    _SPEAKER_IDENTIFIER_CACHE[diarization_model_id] = _create_identifier(
+        diarization_model_id, hf_token, threshold
     )
-    return _SPEAKER_IDENTIFIER_CACHE[model_name]
+    return _SPEAKER_IDENTIFIER_CACHE[diarization_model_id]
 
 
 def _create_identifier(
-    model_name: str, hf_token: str, threshold: float
+    diarization_model_id: str, hf_token: str, threshold: float
 ) -> SpeakerIdentifier:
     """識別器を作る。オフラインで作れない場合だけ一度オンラインで再試行する。"""
     try:
-        return SpeakerIdentifier(
-            model_name=model_name, hf_token=hf_token, threshold=threshold
-        )
+        return _build_identifier(diarization_model_id, hf_token, threshold)
     except Exception:
         # モデルがローカルに無い初回のみ、オフライン指定を一時的に外して取得する
         previous = os.environ.get(_HF_HUB_OFFLINE)
         os.environ[_HF_HUB_OFFLINE] = "0"
         try:
-            return SpeakerIdentifier(
-                model_name=model_name, hf_token=hf_token, threshold=threshold
-            )
+            return _build_identifier(diarization_model_id, hf_token, threshold)
         finally:
             _restore_env(_HF_HUB_OFFLINE, previous)
+
+
+def _build_identifier(
+    diarization_model_id: str, hf_token: str, threshold: float
+) -> SpeakerIdentifier:
+    """話者分離パイプラインの埋め込みモデルを借りて識別器を作る。"""
+    pipeline = get_cached_pipeline(diarization_model_id, hf_token, select_device())
+    model_name, model = extract_embedding_model(pipeline)
+    logger.info(f"話者照合は話者分離の埋め込みモデルを使います: {model_name}")
+    return SpeakerIdentifier(model_name=model_name, model=model, threshold=threshold)
 
 
 def _restore_env(key: str, previous: str | None) -> None:

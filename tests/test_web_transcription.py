@@ -343,6 +343,45 @@ class Test文字起こし:
             ("太郎", db_root / "新DB" / "太郎.wav")
         ]
 
+    def test_照合は詳細設定の話者分離モデルで行う(
+        self,
+        client,
+        文字起こしをモックにする,
+        話者照合をモックにする,
+        作業ディレクトリ,
+        ジョブ保存先,
+        声紋DBルート,
+    ):
+        client.post(
+            "/process/transcription",
+            files=[
+                ("audio_file", ("a.wav", WAV_BYTES, "audio/wav")),
+                ("registry_files", ("太郎.wav", WAV_BYTES, "audio/wav")),
+            ],
+            data={
+                "db_choice": "new",
+                "db_new_name": "新DB",
+                "pyannote_model_id": "テスト/分離モデル",
+            },
+        )
+
+        assert (
+            話者照合をモックにする.load_kwargs["diarization_model_id"]
+            == "テスト/分離モデル"
+        )
+
+    def test_ジョブに話者分離モデルが記録される(
+        self, client, 文字起こしをモックにする, 作業ディレクトリ, ジョブ保存先
+    ):
+        client.post(
+            "/process/transcription",
+            files={"audio_file": ("a.wav", WAV_BYTES, "audio/wav")},
+            data={"pyannote_model_id": "テスト/分離モデル"},
+        )
+
+        job = jobs.load_job(_唯一のジョブID(ジョブ保存先))
+        assert job["diarization_model"] == "テスト/分離モデル"
+
     def test_存在しない既存DBを選ぶとエラーになる(
         self,
         client,
@@ -455,3 +494,15 @@ class Test所要時間のログ:
         )
 
         assert (置き場 / STAGE_DURATIONS_LOG_NAME).is_file()
+
+
+class Test詳細設定の画面:
+    def test_埋め込みモデルの欄は無い(self, client):
+        response = client.get("/")
+
+        assert 'name="embedding_model"' not in response.text
+
+    def test_話者分離と照合のモデルは1つの欄で指定する(self, client):
+        response = client.get("/")
+
+        assert "話者分離・照合モデル" in response.text

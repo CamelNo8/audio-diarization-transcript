@@ -48,13 +48,22 @@ class SpeakerIdentifier:
     def __init__(
         self,
         model_name: str,
-        hf_token: str,
+        model: Model,
         threshold: float = DEFAULT_SPEAKER_THRESHOLD,
         cache: Optional[EmbeddingCache] = None,
     ):
+        """照合器を作る。
+
+        Args:
+            model_name: 埋め込みモデル名。埋め込みキャッシュの名前空間に使う。
+            model: 埋め込みモデル。話者分離パイプラインと共有するので読み込まない。
+            threshold: 同一話者と判定するコサイン距離の閾値。
+            cache: 登録音声の埋め込みキャッシュ。省略時はプロセス共有のもの。
+        """
         self.model_name = model_name
         self.threshold = threshold
-        self.inference = self._load_model(model_name, hf_token)
+        # 装置は指定しない。モデルが置かれた装置（話者分離と同じ GPU 等）で計算される
+        self.inference = Inference(model, window="whole")
         self.registry_embeddings: Dict[str, np.ndarray] = {}
         self.unknown_counter = 1
         self._cache = cache if cache is not None else get_default_cache()
@@ -65,26 +74,6 @@ class SpeakerIdentifier:
         return (
             f"{self.model_name}__trim{REGISTRATION_TRIM_SEC}__{_EMBEDDING_CACHE_SCHEMA}"
         )
-
-    def _load_model(self, model_name: str, hf_token: str) -> Inference:
-        """埋め込みモデルを読み込み、音声全体を1ベクトルにする推論器を返す。
-
-        Raises:
-            ValueError: Hugging Face トークンが未設定の場合。
-        """
-        logger.info(f"Loading embedding model ({model_name})...")
-        if not hf_token:
-            raise ValueError(
-                "Hugging Face トークンが未設定です。"
-                "環境変数 HF_TOKEN か --hf_token で指定してください。"
-            )
-        try:
-            model = Model.from_pretrained(model_name, token=hf_token)
-        except TypeError:
-            # 古い huggingface_hub / pyannote は use_auth_token を取る
-            model = Model.from_pretrained(model_name, use_auth_token=hf_token)
-
-        return Inference(model, window="whole")
 
     def register_speaker(self, name: str, audio_path: Path) -> None:
         """音声ファイルから特徴量を抽出し、話者を登録する。

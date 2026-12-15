@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.common.logging import get_logger
-from src.config import DEFAULT_EMBEDDING_MODEL, DEFAULT_SPEAKER_THRESHOLD
+from src.config import DEFAULT_DIARIZATION_MODEL, DEFAULT_SPEAKER_THRESHOLD
 from src.diarization import clusters
 from src.diarization.clusters import ClusterAssignments
 from src.diarization.registry import (
@@ -32,25 +32,26 @@ def load_verifier(
     db_dir: Path,
     *,
     hf_token: str,
-    model_name: str = DEFAULT_EMBEDDING_MODEL,
+    diarization_model_id: str = DEFAULT_DIARIZATION_MODEL,
     threshold: float = DEFAULT_SPEAKER_THRESHOLD,
 ) -> SpeakerIdentifier:
     """音声特徴データベース内の全話者を登録した照合器を返す。
 
     話者名はファイル名（拡張子なし）をそのまま使う。
-    モデルの初期化は重いので、モデル名ごとにプロセス内で使い回す。
+    照合には話者分離モデルの中の埋め込みモデルを使う（読み込みは1回）。
+    照合器は話者分離モデルごとにプロセス内で使い回す。
 
     Args:
         db_dir: 音声特徴ファイルを置いたデータベースのディレクトリ。
         hf_token: Hugging Face トークン。
-        model_name: 音声特徴（埋め込み）の抽出モデル。
+        diarization_model_id: 話者分離モデルID。
         threshold: 同一話者と判定するコサイン距離の閾値。
 
     Returns:
         登録済みの照合器。
     """
     identifier = get_cached_speaker_identifier(
-        model_name=model_name,
+        diarization_model_id=diarization_model_id,
         hf_token=hf_token,
         threshold=threshold,
     )

@@ -19,7 +19,7 @@ from src.common.audio import extract_audio
 from src.common.files import remove_quietly
 from src.common.logging import get_logger
 from src.config import (
-    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_DIARIZATION_MODEL,
     DEFAULT_SPEAKER_THRESHOLD,
     UNKNOWN_LABEL_PREFIX,
 )
@@ -275,7 +275,9 @@ def _reload_identifier(
     try:
         return load_verifier(
             db_dir,
-            model_name=job.get("embedding_model", DEFAULT_EMBEDDING_MODEL),
+            diarization_model_id=job.get(
+                "diarization_model", DEFAULT_DIARIZATION_MODEL
+            ),
             hf_token=hf_token,
             threshold=float(job.get("threshold", DEFAULT_SPEAKER_THRESHOLD)),
         )

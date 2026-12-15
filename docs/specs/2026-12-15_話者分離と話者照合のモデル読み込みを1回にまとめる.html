@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>話者分離と話者照合のモデル読み込みを1回にまとめる</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>話者分離と話者照合のモデル読み込みを1回にまとめる</h1>
+  <p class="meta">2026-12-15 ／ ステータス: <span class="status doing">実装中</span>（同日承認）</p>
+</header>
+
+<div class="banner info">
+  <h3>この仕様書でやる2件</h3>
+  <ol>
+    <li><strong>話者照合が、話者分離の中にある埋め込みモデルをそのまま使う</strong>（読み込みは1回）</li>
+    <li><strong>Web の詳細設定で、2つに分かれているモデルの欄を1つにまとめる</strong></li>
+  </ol>
+</div>
+
+<h2>1. 今の状態</h2>
+<ul>
+  <li>話者分離（<code>pyannote/speaker-diarization-3.1</code>）は、中で埋め込みモデル
+    <code>pyannote/wespeaker-voxceleb-resnet34-LM</code> を読み込んでいる。</li>
+  <li>話者照合（<code>SpeakerIdentifier</code>）は、同じ名前のモデルを<strong>もう一度別に</strong>読み込んでいる。</li>
+  <li>照合側のモデルは読み込んだまま CPU に置かれ、<strong>照合は CPU で計算</strong>されている
+    （pyannote の <code>Inference</code> は、モデルが置かれた場所で計算する）。</li>
+  <li>Web の詳細設定と CLI に「埋め込みモデル」の指定があり、分離と違うモデルも指定できてしまう。</li>
+</ul>
+
+<h2>2. 変えた後の動き</h2>
+<ol>
+  <li>照合器は、話者分離パイプラインを取り出し（プロセス内のキャッシュを使う）、
+    その中の埋め込みモデル（<code>pipeline._embedding.model_</code>）で照合する。
+    Mac の pyannote 3.4.0 と Spark の 4.0.5 の両方で、この場所にモデルがあることを確認済み。</li>
+  <li>照合は話者分離と同じ装置（Spark なら GPU）で計算する。</li>
+  <li>照合器のキャッシュの鍵を「埋め込みモデル名」から「話者分離モデルID」に変える。</li>
+  <li>話者分離モデルの中の埋め込みが pyannote のモデルでない場合は、
+    何が問題かを書いたエラーにする（今の既定モデルでは起きない）。</li>
+  <li>登録音声の埋め込みキャッシュの名前は、今までどおり埋め込みモデル名
+    （<code>pyannote/wespeaker-voxceleb-resnet34-LM</code>）で作る。今あるキャッシュはそのまま使える。</li>
+</ol>
+
+<h2>3. 画面とコマンド（2026-12-15 決定）</h2>
+<table>
+  <tr><th>場所</th><th>今</th><th>変えた後</th></tr>
+  <tr><td>Web の詳細設定</td><td>「音声特徴の埋め込みモデル」と「話者分離モデル」の2欄</td>
+      <td>「話者分離・照合モデル」の<strong>1欄だけ</strong>（説明文は付けない）</td></tr>
+  <tr><td>CLI</td><td><code>--embedding_model</code> と <code>--pyannote_model_id</code></td>
+      <td><code>--embedding_model</code> を<strong>廃止</strong></td></tr>
+  <tr><td>ジョブの記録（job.json）</td><td><code>embedding_model</code></td>
+      <td><code>diarization_model</code>。Unknown のラベル付け画面はこれで照合器を作る。
+      古い記録（キー無し）は既定の話者分離モデルを使う</td></tr>
+</table>
+
+<h2>4. 触るファイル</h2>
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/diarization/pipeline.py</code></td><td>パイプラインから埋め込みモデルを取り出す関数を追加</td></tr>
+  <tr><td><code>src/diarization/speaker_identifier.py</code></td><td>モデルを自分で読み込まず、受け取ったモデルを使う</td></tr>
+  <tr><td><code>src/diarization/registry.py</code></td><td>話者分離モデルIDから照合器を作る</td></tr>
+  <tr><td><code>src/speaker_verification.py</code></td><td><code>load_verifier</code> の引数を話者分離モデルIDに</td></tr>
+  <tr><td><code>src/web/routes/transcription.py</code>・<code>unknowns.py</code>・<code>templates/step1.html</code></td><td>欄を1つに、job.json のキー変更</td></tr>
+  <tr><td><code>src/cli/runner.py</code></td><td><code>--embedding_model</code> を削る</td></tr>
+  <tr><td><code>src/config.py</code></td><td>使わなくなる <code>DEFAULT_EMBEDDING_MODEL</code> を削る</td></tr>
+  <tr><td><code>README.md</code></td><td>CLI の表と説明を直す</td></tr>
+</table>
+<p>既存テストのうち、照合器の作り方（引数）を前提にしたもの
+（<code>test_diarization_registry.py</code>・<code>test_speaker_identifier.py</code>・<code>test_web_unknowns.py</code> の一部）は、
+<strong>仕様の変更に合わせて呼び出し方だけ</strong>書き換える。確かめている中身（オフライン時の再試行、照合器の使い回し、
+距離の計算）は変えない。</p>
+
+<h2>5. 気をつける点</h2>
+<ul>
+  <li>照合が CPU から GPU に移るので、距離が小数第4〜5位くらいで変わりうる。しきい値 0.6 への影響はない見込みだが、
+    Spark で転スラ第1話の照合結果（<code>speaker_matching.csv</code>）を修正前と比べて確かめる。</li>
+  <li>話者分離を使わない画面（Unknown のラベル付け）でも、照合のために話者分離パイプラインを読み込む。
+    中の分割用モデル（segmentation）は小さいので、読み込み時間・メモリの増え方は小さい。</li>
+</ul>
+
+<h2>6. やらないこと</h2>
+<ul>
+  <li>話者分離モデルの選び方（既定値）は変えない。</li>
+  <li>しきい値や照合の計算方法は変えない。</li>
+</ul>
+
+<h2>7. ToDo</h2>
+<table>
+  <tr><th>#</th><th>内容</th><th>状態</th></tr>
+  <tr><td>1</td><td>パイプラインから埋め込みモデルを取り出す（テスト先行）</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>2</td><td>照合器が受け取ったモデルを使う（テスト先行）</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>3</td><td>照合器のキャッシュを話者分離モデルIDで作る（テスト先行）</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>4</td><td>Web の欄を1つにし、job.json のキーを変える（テスト先行）</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>5</td><td>CLI の <code>--embedding_model</code> を廃止（テスト先行）</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>6</td><td>README を直し、全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>7</td><td>Mac で読み込みが1回になったことをログで確認</td><td><span class="status done">完了</span></td></tr>
+  <tr><td>8</td><td>Spark で通し実行し、照合結果を修正前と比べる</td><td><span class="status todo">未着手</span></td></tr>
+</table>
+
+<h2>8. Mac での確認（2026-12-15）</h2>
+<ul>
+  <li>全テスト 807件成功、<code>ruff check</code> 通過（<code>ruff format</code> の指摘は今回触っていない既存の4ファイルのみ）</li>
+  <li>転スラ第1話の100秒（80〜180秒）を、声紋DBありで通した。ログに出るモデルの読み込みは
+    <code>Loading Pyannote pipeline</code> の<strong>1回だけ</strong>で、照合用の読み込み（旧 <code>Loading embedding model</code>）は無くなった</li>
+  <li>照合器のモデルは話者分離パイプラインのモデルと<strong>同じもの</strong>（<code>is</code> で一致）。計算する装置は両方とも <code>mps</code></li>
+  <li>終了時に出る <code>pywhispercpp</code> の <code>__del__</code> の TypeError は、今回の変更前から出ているもの（プログラム終了時の後片付けで、結果には影響しない）</li>
+</ul>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

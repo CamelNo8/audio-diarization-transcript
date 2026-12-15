@@ -5,7 +5,7 @@
 
 - **文字起こし** … 環境に応じた Whisper 実装で日本語を高速・高精度に書き起こし
 - **話者分離 (Diarization)** … pyannote で発話区間を検出
-- **話者照合 (Identification)** … 話者分離と同じ埋め込みモデル（pyannote/wespeaker-voxceleb-resnet34-LM）＋ コサイン距離の最近傍探索で、登録済み話者の実名を付与
+- **話者照合 (Identification)** … 話者分離モデルの中にある埋め込みモデル（pyannote/wespeaker-voxceleb-resnet34-LM）をそのまま借りて（読み込みは1回）、コサイン距離の最近傍探索で登録済み話者の実名を付与
 - **字幕生成** … 台本／手動書き起こしテキストと文字起こし結果をマッチングし、対応表 CSV → 字幕 SRT を出力
 
 CLI（`main.py`）と、3 ステップを通しで行える **FastAPI + htmx の Web UI**（`app.py`）の両方を提供します。
@@ -252,9 +252,8 @@ uv run python main.py 対象の会議録音.mp4
 | `--threshold` | 話者一致判定のしきい値。これより距離が遠いと Unknown 扱い | 0.6 |
 | `--num_speakers` | 既知の総話者数（指定すると精度向上） | None（自動推定） |
 | `--hf_token` | Hugging Face トークン（`.env` より優先） | `.env` の値 |
-| `--embedding_model` | 話者照合に使うモデル | pyannote/wespeaker-voxceleb-resnet34-LM |
 | `--whisper_model` | Whisper モデルの品質、または ggml モデルファイル(.bin)のパス | large-v3 |
-| `--pyannote_model_id` | Diarization モデルID | pyannote/speaker-diarization-3.1 |
+| `--pyannote_model_id` | 話者分離・照合のモデルID（照合はこの中の埋め込みモデルを使う） | pyannote/speaker-diarization-3.1 |
 
 ### 処理の仕組み（照合ロジック）
 

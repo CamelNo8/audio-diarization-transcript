@@ -14,7 +14,6 @@ from pathlib import Path
 from src.common.logging import get_logger
 from src.config import (
     DEFAULT_DIARIZATION_MODEL,
-    DEFAULT_EMBEDDING_MODEL,
     DEFAULT_SPEAKER_THRESHOLD,
     DEFAULT_WHISPER_MODEL,
 )
@@ -85,11 +84,6 @@ def _add_model_arguments(parser: argparse.ArgumentParser) -> None:
         "--hf_token",
         default=os.getenv("HF_TOKEN", ""),
         help="Hugging Face アクセストークン (未指定時は環境変数 HF_TOKEN を使用)",
-    )
-    parser.add_argument(
-        "--embedding_model",
-        default=DEFAULT_EMBEDDING_MODEL,
-        help="話者照合に使用するモデル名",
     )
     parser.add_argument(
         "--whisper_model",
@@ -176,7 +170,7 @@ def _prepare_identifier(args: argparse.Namespace):
     return load_verifier(
         args.registry_dir,
         hf_token=args.hf_token,
-        model_name=args.embedding_model,
+        diarization_model_id=args.pyannote_model_id,
         threshold=args.threshold,
     )
 

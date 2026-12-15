@@ -114,6 +114,8 @@ class FakeSpeakerIdentifier:
 
     def __init__(self) -> None:
         self.registered: List[Tuple[str, Path]] = []
+        #: 照合器を取得したときの引数（どのモデルで作られたかを確かめる）
+        self.load_kwargs: dict = {}
 
     def register_speaker(self, name: str, path: Path) -> None:
         self.registered.append((name, path))
@@ -171,9 +173,12 @@ def 話者照合をモックにする(monkeypatch) -> FakeSpeakerIdentifier:
     """声紋モデルの読み込みを避け、常に Unknown を返す照合器に差し替える。"""
     identifier = FakeSpeakerIdentifier()
     monkeypatch.setenv("HF_TOKEN", "dummy-token")
+
+    def 取得を記録する(**kwargs):
+        identifier.load_kwargs = kwargs
+        return identifier
+
     monkeypatch.setattr(
-        _IDENTIFICATION_MODULE,
-        "get_cached_speaker_identifier",
-        lambda **kwargs: identifier,
+        _IDENTIFICATION_MODULE, "get_cached_speaker_identifier", 取得を記録する
     )
     return identifier

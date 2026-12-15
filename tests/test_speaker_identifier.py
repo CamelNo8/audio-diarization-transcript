@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 import torch
 
+from src.diarization import speaker_identifier
 from src.diarization.speaker_identifier import SpeakerIdentifier
 
 
@@ -27,15 +28,36 @@ class _擬似キャッシュ:
         return compute(Path(audio_path))
 
 
+class _推論器の記録:
+    """pyannote の Inference の代わり。作られたときの引数を記録する。"""
+
+    def __init__(self, model, window):
+        self.model = model
+        self.window = window
+
+
 @pytest.fixture
 def 識別器(monkeypatch):
     """モデルを読み込まない SpeakerIdentifier を作る。"""
-    monkeypatch.setattr(
-        SpeakerIdentifier, "_load_model", lambda self, model_name, hf_token: None
-    )
+    monkeypatch.setattr(speaker_identifier, "Inference", _推論器の記録)
     return SpeakerIdentifier(
-        model_name="pyannote/embedding", hf_token="dummy", threshold=0.5
+        model_name="pyannote/embedding", model=object(), threshold=0.5
     )
+
+
+class Test推論器の作成:
+    def test_受け取ったモデルで推論器が作られる(self, monkeypatch):
+        monkeypatch.setattr(speaker_identifier, "Inference", _推論器の記録)
+        model = object()
+
+        identifier = SpeakerIdentifier(
+            model_name="pyannote/embedding", model=model, threshold=0.5
+        )
+
+        assert identifier.inference.model is model
+
+    def test_音声全体を1つのベクトルにする推論器になる(self, 識別器):
+        assert 識別器.inference.window == "whole"
 
 
 def _単位ベクトル(*values: float) -> np.ndarray:
