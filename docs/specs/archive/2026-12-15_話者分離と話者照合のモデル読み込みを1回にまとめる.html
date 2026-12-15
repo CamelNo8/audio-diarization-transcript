@@ -57,7 +57,7 @@
 
 <header class="page">
   <h1>話者分離と話者照合のモデル読み込みを1回にまとめる</h1>
-  <p class="meta">2026-12-15 ／ ステータス: <span class="status doing">実装中</span>（同日承認）</p>
+  <p class="meta">2026-12-15 ／ ステータス: <span class="status done">完了</span>（同日承認・同日完了）</p>
 </header>
 
 <div class="banner info">
@@ -144,7 +144,7 @@
   <tr><td>5</td><td>CLI の <code>--embedding_model</code> を廃止（テスト先行）</td><td><span class="status done">完了</span></td></tr>
   <tr><td>6</td><td>README を直し、全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
   <tr><td>7</td><td>Mac で読み込みが1回になったことをログで確認</td><td><span class="status done">完了</span></td></tr>
-  <tr><td>8</td><td>Spark で通し実行し、照合結果を修正前と比べる</td><td><span class="status todo">未着手</span></td></tr>
+  <tr><td>8</td><td>Spark で通し実行し、照合結果を修正前と比べる</td><td><span class="status done">完了</span></td></tr>
 </table>
 
 <h2>8. Mac での確認（2026-12-15）</h2>
@@ -154,6 +154,28 @@
     <code>Loading Pyannote pipeline</code> の<strong>1回だけ</strong>で、照合用の読み込み（旧 <code>Loading embedding model</code>）は無くなった</li>
   <li>照合器のモデルは話者分離パイプラインのモデルと<strong>同じもの</strong>（<code>is</code> で一致）。計算する装置は両方とも <code>mps</code></li>
   <li>終了時に出る <code>pywhispercpp</code> の <code>__del__</code> の TypeError は、今回の変更前から出ているもの（プログラム終了時の後片付けで、結果には影響しない）</li>
+</ul>
+
+<h2>9. Spark での確認（2026-12-15、コミット <code>6857aba</code>）</h2>
+<ul>
+  <li>転スラ第1話の15分全編を、声紋DB「転スラ」ありで通した（exit 0）。モデルの読み込みはログ上で
+    <code>Loading Pyannote pipeline</code> の1回だけで、直後に「話者照合は話者分離の埋め込みモデルを使います」が出た。</li>
+  <li><strong>照合結果は修正前と完全に一致</strong>（<code>speaker_matching.csv</code>、小数第3位まで同じ）。
+    GPU に移っても距離は変わらなかった。
+    <table>
+      <tr><th>クラスタ</th><th>話者</th><th>修正前</th><th>修正後</th></tr>
+      <tr><td>SPEAKER_00</td><td>大賢者</td><td>0.103</td><td>0.103</td></tr>
+      <tr><td>SPEAKER_01</td><td>沢渡</td><td>0.122</td><td>0.122</td></tr>
+      <tr><td>SPEAKER_02</td><td>井沢静江</td><td>0.294</td><td>0.294</td></tr>
+      <tr><td>SPEAKER_03</td><td>スライム</td><td>0.139</td><td>0.139</td></tr>
+      <tr><td>SPEAKER_04</td><td>田村</td><td>0.096</td><td>0.096</td></tr>
+      <tr><td>SPEAKER_05</td><td>三上</td><td>区間ごと</td><td>区間ごと</td></tr>
+      <tr><td>SPEAKER_06</td><td>ヴェルドラ</td><td>0.134</td><td>0.134</td></tr>
+    </table>
+  </li>
+  <li>工程ごとの時間（秒）: 前処理 2.5 ／ 話者分離 38.0 ／ <strong>話者照合 2.8</strong> ／ 文字起こし 51.1 ／ 出力 0.1。
+    今朝 Web で動かしたときの記録では話者照合が 18.5秒だったので、モデルの読み込みと CPU 計算が無くなった分だけ短くなった。</li>
+  <li>Web サーバーは新しいコードで再起動済み（HTTPS 応答 401 = 正常）。</li>
 </ul>
 
 <footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
