@@ -564,6 +564,33 @@ uv run python -m src.evaluation.subtitle_timing 字幕.srt 正解字幕.csv --cs
 
 ---
 
+## 話者の認識率を測る（評価用）
+
+Step 1 で付けた話者名を正解字幕と突き合わせ、認識率を出します。本処理からは呼ばれません。
+読むのは Step 1 が書いたログ `logs/diarization_transcript.csv` です
+（`match_method` 列の無い古いログはエラーになるので、音声を処理し直してください）。
+
+```bash
+uv run python -m src.evaluation.speaker_accuracy 正解字幕.csv logs/diarization_transcript.csv
+```
+
+正解1行ごとの明細を表計算で見たいときは `--csv` を付けます。
+
+```bash
+uv run python -m src.evaluation.speaker_accuracy 正解字幕.csv logs/diarization_transcript.csv --csv 明細.csv
+```
+
+採点のしかた:
+
+- 単位は**正解字幕の1行**。時刻が重なる出力行の話者名で採点する
+- 話者欄が空の行は、直前に話者が書かれた行の話者で埋める（字幕は同じ人が続くと話者名を省くため）
+- 効果音・音楽だけの行と、話者が「なし」だけの行は母数から外す
+- 正解が1人なら一番長く重なる出力行で判定する。複数人なら「当てた人数 ÷ 正解の人数」を得点にする
+- **厳しめ**は出力そのまま、**ゆるめ**は `new_NN` / `Unknown_NN` をしきい値を無視した最寄りの話者（`nearest`）に置き換えて採点する
+- 誤りと Unknown は、照合のしかたで「クラスタ単位」「個別」「多数決」「重なりなし」に分けて数える
+
+---
+
 ## プロジェクト構成
 
 処理の流れは **4つの窓口**に分かれています。主要な流れはこの4ファイルだけ読めば追えます。
@@ -615,7 +642,8 @@ audio-diarization-transcript/
 │   │   ├── segment_timing.py   #   文字起こし区間を発話区間の内側へ詰める
 │   │   └── torch_compat.py     #   torch のバージョン差異の吸収
 │   ├── evaluation/             # 評価用（本処理からは呼ばない）
-│   │   └── subtitle_timing.py  #   字幕の時刻ずれを正解字幕と比べる
+│   │   ├── subtitle_timing.py  #   字幕の時刻ずれを正解字幕と比べる
+│   │   └── speaker_accuracy.py #   話者の認識率を正解字幕と比べる
 │   ├── whisper_backends/       # 窓口1 の中身（whisper.cpp による文字起こし）
 │   │   ├── backend.py          #   公開API（モデル読み込みと実行）
 │   │   ├── model_ids.py        #   モデル指定 → ggml モデル名
