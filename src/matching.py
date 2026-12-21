@@ -45,7 +45,7 @@ logger = get_logger(__name__)
 #: CLI の位置引数の数（台本CSV・音声認識SRT・出力CSV）。
 _EXPECTED_ARG_COUNT = 3
 
-#: マッチしなかった音声認識を落とすときに指定するフラグ。
+#: マッチしなかった音声認識を字幕から落とすときに指定するフラグ（対応表には残る）。
 DROP_UNMATCHED_STT_FLAG = "--drop-unmatched-stt"
 
 _USAGE = (
@@ -53,7 +53,8 @@ _USAGE = (
     "音声認識SRTファイルパス 出力CSVファイル名（対応表） "
     f"[{DROP_UNMATCHED_STT_FLAG}]\n"
     f"  {DROP_UNMATCHED_STT_FLAG}: 入力が全文の手動書き起こしのとき指定する。"
-    "マッチしなかった音声認識文を対応表に入れない"
+    "マッチしなかった音声認識文を字幕にしない"
+    "（対応表には subtitle_text を空欄にして残す）"
 )
 
 #: ``話者:本文`` 形式の行。話者名は行頭の記号を除いた 31 文字未満に限る。
@@ -86,9 +87,9 @@ def run_matching(
         script_csv_path: 台本 CSV のパス。
         transcript_srt_path: 文字起こし SRT のパス。
         mapping_csv_path: 出力する対応表 CSV のパス。
-        keep_unmatched_stt: マッチしなかった音声認識を対応表に残すか。
+        keep_unmatched_stt: マッチしなかった音声認識を字幕に残すか。
             台本CSV が入力ならアドリブの可能性があるので ``True``、
-            全文の手動書き起こしなら ``False``。
+            全文の手動書き起こしなら ``False``。どちらでも対応表には出す。
     """
     t_start = time.time()
     logger.info(

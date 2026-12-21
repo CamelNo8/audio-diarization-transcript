@@ -447,6 +447,56 @@ class Test対応表からの字幕データ読み込み:
 
         assert "スキップ" in caplog.text
 
+    def _型つきの行(self, 種類: str, 本文: str) -> dict[str, str]:
+        return {
+            "type": 種類,
+            "start_time": "00:00:01,000",
+            "end_time": "00:00:02,000",
+            "speaker": "",
+            "subtitle_text": 本文,
+        }
+
+    def _型つきの対応表を書く(self, path, rows):
+        return self._対応表を書く(
+            path,
+            rows,
+            header=["type", "start_time", "end_time", "speaker", "subtitle_text"],
+        )
+
+    def test_本文が空の未使用音声認識は字幕にならない(self, tmp_path):
+        path = self._型つきの対応表を書く(
+            tmp_path / "in.csv", [self._型つきの行("Unmatched_STT", "")]
+        )
+
+        assert load_subtitle_data(str(path)) == []
+
+    def test_本文が空の未使用音声認識では警告が出ない(self, tmp_path, caplog):
+        path = self._型つきの対応表を書く(
+            tmp_path / "in.csv", [self._型つきの行("Unmatched_STT", "")]
+        )
+
+        with caplog.at_level("WARNING"):
+            load_subtitle_data(str(path))
+
+        assert caplog.records == []
+
+    def test_本文を書き足した未使用音声認識は字幕になる(self, tmp_path):
+        path = self._型つきの対応表を書く(
+            tmp_path / "in.csv", [self._型つきの行("Unmatched_STT", "うん")]
+        )
+
+        assert [d["subtitle_text"] for d in load_subtitle_data(str(path))] == ["うん"]
+
+    def test_本文が空のマッチ行はスキップを警告する(self, tmp_path, caplog):
+        path = self._型つきの対応表を書く(
+            tmp_path / "in.csv", [self._型つきの行("Matched", "")]
+        )
+
+        with caplog.at_level("WARNING"):
+            load_subtitle_data(str(path))
+
+        assert "スキップ" in caplog.text
+
     def test_必要な列がないCSVからは何も読めない(self, tmp_path):
         path = self._対応表を書く(
             tmp_path / "in.csv",
@@ -534,11 +584,8 @@ class Testアドリブを残すかの切り替え:
         assert 未使用音声認識[0]["subtitle_text"] == "ええ"
         assert 未使用音声認識[0]["speaker"] == "SPEAKER_01"
 
-    def test_落とす指定なら未使用の音声認識が入らない(
-        self, tmp_path, 台本, 音声認識, マッチ結果
-    ):
+    def _落とす指定で書き出す(self, tmp_path, 台本, 音声認識, マッチ結果):
         出力先 = tmp_path / "対応表.csv"
-
         export_results_to_csv(
             台本,
             音声認識,
@@ -548,10 +595,65 @@ class Testアドリブを残すかの切り替え:
             filename=str(出力先),
             keep_unmatched_stt=False,
         )
+        return _対応表を読む(出力先)
+
+    def test_落とす指定でも未使用の音声認識は対応表に出る(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        行 = self._落とす指定で書き出す(tmp_path, 台本, 音声認識, マッチ結果)
+
+        未使用音声認識 = [r for r in 行 if r["type"] == "Unmatched_STT"]
+        assert [r["stt_start_id"] for r in 未使用音声認識] == ["2"]
+
+    def test_落とす指定の未使用の音声認識は字幕の本文と話者が空になる(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        行 = self._落とす指定で書き出す(tmp_path, 台本, 音声認識, マッチ結果)
+
+        未使用音声認識 = [r for r in 行 if r["type"] == "Unmatched_STT"][0]
+        assert (未使用音声認識["subtitle_text"], 未使用音声認識["speaker"]) == ("", "")
+
+    def test_落とす指定の未使用の音声認識には音声認識の本文と時刻が入る(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        行 = self._落とす指定で書き出す(tmp_path, 台本, 音声認識, マッチ結果)
+
+        未使用音声認識 = [r for r in 行 if r["type"] == "Unmatched_STT"][0]
+        assert (
+            未使用音声認識["stt_text"],
+            未使用音声認識["stt_speaker"],
+            未使用音声認識["start_time"],
+            未使用音声認識["end_time"],
+        ) == ("ええ", "SPEAKER_01", "00:00:09,000", "00:00:10,000")
+
+    def test_落とす指定なら未使用の音声認識は字幕の本文に入らない(
+        self, tmp_path, 台本, 音声認識, マッチ結果
+    ):
+        行 = self._落とす指定で書き出す(tmp_path, 台本, 音声認識, マッチ結果)
+
+        assert all("ええ" not in r["subtitle_text"] for r in 行)
+
+    def test_落とす指定でマッチが0件でも音声認識は全部出る(
+        self, tmp_path, 台本, 音声認識
+    ):
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            [],
+            set(),
+            set(),
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
 
         行 = _対応表を読む(出力先)
-        assert all(r["type"] != "Unmatched_STT" for r in 行)
-        assert all("ええ" not in r["subtitle_text"] for r in 行)
+        assert [r["stt_start_id"] for r in 行 if r["type"] == "Unmatched_STT"] == [
+            "0",
+            "1",
+            "2",
+        ]
 
     def test_どちらの指定でも書き起こしの行は全部残る(
         self, tmp_path, 台本, 音声認識, マッチ結果
@@ -656,6 +758,147 @@ class Test未使用台本の時刻が空きを得る:
         ]
         assert 未使用台本[0]["start_time"] == "00:00:02,000"
         assert 未使用台本[0]["end_time"] == "00:00:08,000"
+
+    def test_落とす指定の未使用の音声認識はid順の位置で未使用台本より前に並ぶ(
+        self, tmp_path
+    ):
+        台本, 音声認識, マッチ = self._素材()
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            マッチ,
+            {0, 2},
+            {0, 2},
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
+
+        行 = _対応表を読む(出力先)
+        assert [(r["type"], r["stt_start_id"]) for r in 行] == [
+            ("Matched", "0"),
+            ("Unmatched_STT", "1"),
+            ("Unmatched_Script", ""),
+            ("Matched", "2"),
+        ]
+
+
+class Test字幕にしない未使用音声認識は時刻の補完で無視される:
+    """手動書き起こし入力の未使用の音声認識は、対応表には出すが字幕にしない。
+
+    字幕にしない行から時間を借りたり、その行の時刻を空きの端に使ったりすると、
+    できあがる字幕が変わってしまう。字幕にする行だけで時刻を補う。
+    """
+
+    def _書き出す(self, tmp_path) -> list[dict[str, str]]:
+        台本 = [
+            {"id": 0, "speaker": "太郎", "dialogue": "おはよう"},
+            {"id": 1, "speaker": "花子", "dialogue": "声にならない台詞"},
+            {"id": 2, "speaker": "太郎", "dialogue": "いい天気だね"},
+        ]
+        # マッチ行の間の空きは 5.0〜5.2 の 0.2 秒だけで、そこを未使用の音声認識が埋める
+        音声認識 = [
+            {
+                "id": 0,
+                "start": "00:00:01,000",
+                "end": "00:00:05,000",
+                "text": "おはよう",
+                "stt_speaker": "SPEAKER_00",
+            },
+            {
+                "id": 1,
+                "start": "00:00:05,000",
+                "end": "00:00:05,200",
+                "text": "ううん",
+                "stt_speaker": "SPEAKER_01",
+            },
+            {
+                "id": 2,
+                "start": "00:00:05,200",
+                "end": "00:00:06,000",
+                "text": "いい天気だね",
+                "stt_speaker": "SPEAKER_00",
+            },
+        ]
+        マッチ = [
+            {
+                "script_ng": {
+                    "id": 0,
+                    "text": "おはよう",
+                    "original_ids": [0],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {"id": 0, "text": "おはよう", "original_ids": [0], "n": 1},
+                "similarity": 0.95,
+            },
+            {
+                "script_ng": {
+                    "id": 2,
+                    "text": "いい天気だね",
+                    "original_ids": [2],
+                    "n": 1,
+                    "speaker": "太郎",
+                },
+                "stt_ng": {
+                    "id": 2,
+                    "text": "いい天気だね",
+                    "original_ids": [2],
+                    "n": 1,
+                },
+                "similarity": 0.90,
+            },
+        ]
+        出力先 = tmp_path / "対応表.csv"
+
+        export_results_to_csv(
+            台本,
+            音声認識,
+            マッチ,
+            {0, 2},
+            {0, 2},
+            filename=str(出力先),
+            keep_unmatched_stt=False,
+        )
+
+        return _対応表を読む(出力先)
+
+    def test_未使用台本は直前のマッチ行から時間を借りる(self, tmp_path):
+        行 = self._書き出す(tmp_path)
+
+        前の行 = [r for r in 行 if r["type"] == "Matched"][0]
+        未使用台本 = [r for r in 行 if r["type"] == "Unmatched_Script"][0]
+        # 足りない 0.3 秒（0.5 - 0.2）を前のマッチ行から借りる
+        assert (前の行["end_time"], 未使用台本["start_time"]) == (
+            "00:00:04,700",
+            "00:00:04,700",
+        )
+
+    def test_字幕にしない音声認識の時刻は変わらない(self, tmp_path):
+        行 = self._書き出す(tmp_path)
+
+        未使用音声認識 = [r for r in 行 if r["type"] == "Unmatched_STT"][0]
+        assert (未使用音声認識["start_time"], 未使用音声認識["end_time"]) == (
+            "00:00:05,000",
+            "00:00:05,200",
+        )
+
+    def test_落とす指定の対応表から作る字幕は台本の行だけになる(self, tmp_path):
+        行 = self._書き出す(tmp_path)
+        対応表 = tmp_path / "編集済み.csv"
+        with open(対応表, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=対応表の列)
+            writer.writeheader()
+            writer.writerows(行)
+
+        字幕 = load_subtitle_data(str(対応表))
+
+        assert [d["subtitle_text"] for d in 字幕] == [
+            "おはよう",
+            "声にならない台詞",
+            "いい天気だね",
+        ]
 
 
 class Test空きが無い未使用台本の最低表示時間:

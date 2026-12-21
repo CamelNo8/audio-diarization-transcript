@@ -135,7 +135,8 @@ async def _run_matcher(
         script_path: 台本 CSV のパス。
         srt_path: Step 1 の文字起こし SRT のパス。
         output_path: 出力する対応表 CSV のパス。
-        keep_unmatched_stt: マッチしなかった音声認識を対応表に残すか。
+        keep_unmatched_stt: マッチしなかった音声認識を字幕に残すか。
+            ``False`` でも対応表には出す（``subtitle_text`` は空欄）。
     """
     flags = [] if keep_unmatched_stt else [DROP_UNMATCHED_STT_FLAG]
     proc = await asyncio.create_subprocess_exec(

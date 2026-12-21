@@ -2,6 +2,7 @@
 
 対応表（:mod:`src.subtitle.report` が出力し、人が編集したもの）の
 ``start_time`` / ``end_time`` / ``speaker`` / ``subtitle_text`` の4列だけを使う。
+ただし ``type`` 列で字幕にしない未使用の音声認識と分かる行は、黙って読み飛ばす。
 
 入口は :func:`generate_srt`（対応表CSV → 字幕SRT）。
 """
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from src.common.csv_io import read_dict_rows
 from src.common.logging import configure_logging, get_logger
+from src.subtitle.report import is_unsubtitled_stt_row
 
 logger = get_logger(__name__)
 
@@ -75,7 +77,10 @@ def _is_usable_row(row: dict[str, str], line_no: int) -> bool:
 
     ``speaker`` の空欄は仕様どおりの正常系なので警告しない
     （対応表では普通に発生するため、警告すると本当の警告が埋もれる）。
+    字幕にしない未使用の音声認識の行も、同じ理由で警告せずに読み飛ばす。
     """
+    if is_unsubtitled_stt_row(row):
+        return False
     if not all(col in row for col in REQUIRED_COLUMNS):
         logger.warning(
             f"警告: {line_no}行目に必要な列が不足しています。スキップします。"
