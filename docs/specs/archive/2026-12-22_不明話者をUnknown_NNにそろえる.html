@@ -52,7 +52,7 @@
 
 <header class="page">
   <h1>不明話者を Unknown_NN にそろえる</h1>
-  <p class="meta">2026-12-22 ／ ステータス: <span class="status doing">実装中</span>（2026-12-22 チャットで決定・「それで実装に入って」で承認）</p>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status done">完了</span>（2026-12-22 チャットで決定・「それで実装に入って」で承認・同日完了）</p>
 </header>
 
 <h2>1. 目的</h2>
@@ -119,7 +119,29 @@
 <tr><td>3</td><td>既存テストの例を Unknown_NN に置き換え、全テストと <code>ruff check</code> を通す</td><td><span class="status done">完了</span></td></tr>
 <tr><td>4</td><td>README を直す</td><td><span class="status done">完了</span></td></tr>
 <tr><td>5</td><td>報告書用エクセルを作り直す（セリフの例つき）</td><td><span class="status done">完了</span></td></tr>
-<tr><td>6</td><td>Spark で転スラ第1話を流し、ラベルと認識率を確かめて記録する</td><td><span class="status todo">未着手</span></td></tr></table></div>
+<tr><td>6</td><td>Spark で転スラ第1話を流し、ラベルと認識率を確かめて記録する</td><td><span class="status done">完了</span></td></tr></table></div>
+
+<h2>7. Spark での確認（2026-12-22・commit 339d660）</h2>
+<p>転スラ第1話（<code>temp/upload_audio_full.wav</code>）を、声紋DB「転スラ」（8名）・しきい値0.6 で流した。</p>
+<h3>7-1. CLI（<code>main.py</code>）</h3>
+<ul>
+  <li>クラスタの構成は前回と同じ。重心が誰とも遠いクラスタは無く、区間ごとに照合したのは SPEAKER_05（三上・凝集度 0.467）だけ</li>
+  <li>出力に <code>new_NN</code> は1つも無い。不明ラベルは Unknown_05（25行）・Unknown_00（1行）・Unknown（8行）で、前回と同じ</li>
+  <li>認識率も前回と同じ: 厳しめ <strong>72.5%</strong>、ゆるめ <strong>78.4%</strong>。誤りの内訳も一致（重心が遠いクラスタが無いので変わらないのが正しい）</li>
+</ul>
+<h3>7-2. Web と同じ流れ（<code>transcribe_to_srt</code> に書き出し先を渡す）</h3>
+<table>
+  <tr><th>画面に出るラベル</th><th>試聴に使う区間</th><th>一番近い登録話者</th><th>メモ</th></tr>
+  <tr><td>Unknown_00</td><td>648.4〜649.1秒（0.7秒）</td><td>三上と子どものような声 0.798</td><td>大賢者のクラスタの外れ値。字幕「魔素？」（正解はスライム）</td></tr>
+  <tr><td>Unknown_03</td><td>660.0〜660.5秒（0.5秒）</td><td>井沢静江 0.709</td><td>スライムのクラスタの外れ値。重なる字幕の行はほかの区間のほうが長く重なるので、CSV に Unknown_03 の行は無い</td></tr>
+  <tr><td>Unknown_05</td><td>206.5〜210.4秒（3.9秒）</td><td>井沢静江 0.673</td><td>三上のクラスタを区間ごとに照合して遠かった区間のうち最長</td></tr>
+</table>
+<ul>
+  <li>3つとも、そのクラスタで <code>Unknown_NN</code> になった区間のうち最長の区間が切り出された（仕様どおり）</li>
+  <li><strong>気づいた点</strong>: Unknown_03 のように、字幕（CSV）には1行も出てこない <code>Unknown_NN</code> も画面に出る。名前を付けても置き換わる行は0行で、0.5秒の音声が声紋DBに登録されるだけになる。また Unknown_00 の正解はスライム（既知の人）なので、試聴せずに新しい名前で登録すると声紋DBが汚れる</li>
+  <li>実行の最後に <code>pywhispercpp</code> の後片付け（<code>Model.__del__</code>）で <code>TypeError</code> が出たが、結果を書き出した後のプロセス終了時のもので、今回の変更とは関係ない</li>
+  <li>Spark の Web サーバーは確認のため一度止め、339d660 で起動し直した（HTTPS で応答を確認）</li>
+</ul>
 
 <footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
 </div>
