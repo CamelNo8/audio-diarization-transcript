@@ -130,8 +130,16 @@ def _build_ngrams(
         (台本の N-gram, 音声認識の N-gram) の組。
     """
     logger.info("\nn-gramチャンクを生成しています...")
-    script_ngrams = create_ngrams(scripts, text_key="dialogue", max_n=NGRAM_MAX_N)
-    stt_ngrams = create_ngrams(stt, text_key="text", max_n=NGRAM_MAX_N, has_time=True)
+    script_ngrams = create_ngrams(
+        scripts, text_key="dialogue", max_n=NGRAM_MAX_N, speaker_key="speaker"
+    )
+    stt_ngrams = create_ngrams(
+        stt,
+        text_key="text",
+        max_n=NGRAM_MAX_N,
+        has_time=True,
+        speaker_key="stt_speaker",
+    )
     logger.info(
         f"台本n-gram: {len(script_ngrams)}個、"
         f"音声認識n-gram: {len(stt_ngrams)}個を生成しました。"

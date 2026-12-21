@@ -44,10 +44,12 @@ def create_ngrams(
     text_key: str,
     max_n: int,
     has_time: bool = False,
+    speaker_key: str = "speaker",
 ) -> list[dict[str, Any]]:
     """連続する要素をつないだ N-gram を生成する。
 
-    ``speaker`` を持つデータ（台本）では、話者をまたぐ N-gram は作らない。
+    話者を持つデータでは、話者をまたぐ N-gram は作らない。台本と音声認識の
+    どちらも、別の人のセリフをつなぐと対応付けで話者が混ざるため。
     効果音・音楽の行はほかの行とつながない。音だけの行は音声認識に現れず
     対応付けようがないので、N-gram 自体を作らない。
 
@@ -57,6 +59,8 @@ def create_ngrams(
             台本なら ``dialogue``、音声認識なら ``text``。
         max_n: つなぐ要素数の上限。0 以下なら何も生成しない。
         has_time: ``start`` / ``end`` から秒の時刻を付けるか。
+        speaker_key: 話者が入っているキー名。台本なら ``speaker``、
+            音声認識なら ``stt_speaker``。このキーが無いデータは話者を見ない。
 
     Returns:
         N-gram の辞書のリスト。``id`` は生成順の連番で、
@@ -66,17 +70,19 @@ def create_ngrams(
     for n in range(1, max_n + 1):
         for i in range(len(data_list) - n + 1):
             chunk = data_list[i : i + n]
-            if _spans_multiple_speakers(chunk) or _has_isolated_line(chunk, text_key):
+            if _spans_multiple_speakers(chunk, speaker_key) or _has_isolated_line(
+                chunk, text_key
+            ):
                 continue
             ngrams.append(_build_ngram(chunk, len(ngrams), text_key, i, n, has_time))
     return ngrams
 
 
-def _spans_multiple_speakers(chunk: list[dict]) -> bool:
+def _spans_multiple_speakers(chunk: list[dict], speaker_key: str) -> bool:
     """まとまりの中に複数の話者が混ざっているか。話者を持たないデータは常に False。"""
-    if "speaker" not in chunk[0]:
+    if speaker_key not in chunk[0]:
         return False
-    return not all(item["speaker"] == chunk[0]["speaker"] for item in chunk)
+    return not all(item[speaker_key] == chunk[0][speaker_key] for item in chunk)
 
 
 def _has_isolated_line(chunk: list[dict], text_key: str) -> bool:

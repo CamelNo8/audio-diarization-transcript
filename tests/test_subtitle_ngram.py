@@ -205,3 +205,57 @@ class Test効果音の行:
         ngrams = create_ngrams(data, text_key="dialogue", max_n=2)
 
         assert [ng["id"] for ng in ngrams] == [0, 1, 2]
+
+
+def _話者付き字幕(話者: list[str]) -> list[dict]:
+    """音声認識の行。話者は SRT から読んだ ``stt_speaker`` に入る。"""
+    return [
+        {
+            "id": i,
+            "start": f"00:00:0{i},000",
+            "end": f"00:00:0{i},900",
+            "text": f"セリフ{i}",
+            "stt_speaker": speaker,
+        }
+        for i, speaker in enumerate(話者)
+    ]
+
+
+class Test音声認識の話者:
+    """音声認識の n-gram も、話者が違う行はつながない。"""
+
+    def _bigrams(self, data):
+        ngrams = create_ngrams(
+            data, text_key="text", max_n=2, has_time=True, speaker_key="stt_speaker"
+        )
+        return [ng["original_ids"] for ng in ngrams if ng["n"] == 2]
+
+    def test_話者が違う行はつながない(self):
+        assert self._bigrams(_話者付き字幕(["三上", "田村"])) == []
+
+    def test_話者が同じ行はつなぐ(self):
+        assert self._bigrams(_話者付き字幕(["三上", "三上"])) == [[0, 1]]
+
+    def test_番号の違うUnknownは別人としてつながない(self):
+        assert self._bigrams(_話者付き字幕(["Unknown_04", "Unknown_06"])) == []
+
+    def test_話者欄が空の行どうしはつなぐ(self):
+        assert self._bigrams(_話者付き字幕(["", ""])) == [[0, 1]]
+
+    def test_音声認識のngramにはspeakerを付けない(self):
+        ngrams = create_ngrams(
+            _話者付き字幕(["三上"]), text_key="text", max_n=1, speaker_key="stt_speaker"
+        )
+
+        assert "speaker" not in ngrams[0]
+
+
+class Test照合用ngramの組み立て:
+    def test_音声認識側も話者が違う行をつながない(self):
+        from src.matching import _build_ngrams
+
+        _, stt_ngrams = _build_ngrams(
+            _台本([(0, "三上", "あ")]), _話者付き字幕(["三上", "田村"])
+        )
+
+        assert all(ng["n"] == 1 for ng in stt_ngrams)
