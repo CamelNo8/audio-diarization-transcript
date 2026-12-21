@@ -52,7 +52,7 @@
 
 <header class="page">
   <h1>不明話者ラベルの整理と話者照合の評価</h1>
-  <p class="meta">2026-12-22 ／ ステータス: <span class="status doing">実装中</span>（2026-12-22 承認。第27回報告書の議論で出た TODO 3件に対応）</p>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status done">完了</span>（2026-12-22 承認・同日完了。第27回報告書の議論で出た TODO 3件に対応）</p>
 </header>
 
 <h2>1. 目的</h2>
@@ -215,7 +215,50 @@
 <div class="phase"><h3>フェーズ5: 仕上げと測定</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
 <tr><td>9</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
 <tr><td>10</td><td>README を更新する（ラベルの意味・評価コマンド・ログの列）</td><td><span class="status done">完了</span></td></tr>
-<tr><td>11</td><td>Spark で転スラ第1話を流し直し、評価スクリプトで数字を出して、この仕様書に記録する</td><td><span class="status todo">未着手</span></td></tr></table></div>
+<tr><td>11</td><td>Spark で転スラ第1話を流し直し、評価スクリプトで数字を出して、この仕様書に記録する</td><td><span class="status done">完了</span></td></tr></table></div>
+
+<h2>8. Spark での測定結果（2026-12-22・commit 21cdabe）</h2>
+<p>転スラ第1話（<code>temp/upload_audio_full.wav</code>、12/15 と同じ音声）を Spark の CLI（<code>main.py</code>）で処理した。
+声紋DB「転スラ」（8名）、しきい値 0.6。クラスタの構成は 12/15 の実測（仕様書 2026-12-14 の表）と同じで、区間ごとに照合したのは SPEAKER_05（三上・凝集度 0.467）だけ。</p>
+
+<h3>8-1. 全体の認識率</h3>
+<p>正解字幕 278 行のうち、効果音・音楽の 9 行を除いた <strong>269 行</strong>が母数（うち 168 行は話者欄が空で、直前の話者で埋めた）。</p>
+<table>
+  <tr><th>採点</th><th>正解</th><th>誤り</th><th>Unknown</th><th>出力なし</th></tr>
+  <tr><td>厳しめ（出力そのまま）</td><td>72.5%</td><td>8.9%</td><td>13.4%</td><td>5.2%</td></tr>
+  <tr><td>ゆるめ（Unknown を最寄りの話者に当てはめる）</td><td>78.4%</td><td>12.6%</td><td>3.7%</td><td>5.2%</td></tr>
+</table>
+<ul>
+  <li>Unknown を最寄りの話者に当てはめると、Unknown の 9.7 ポイントのうち <strong>約6割（5.9 ポイント）が正解に、約4割（3.7 ポイント）が誤りに</strong>変わる</li>
+  <li>出力なし（14 行）は、正解字幕の時刻に重なる文字起こしの行が1つも無かった行。話者照合ではなく文字起こし側の取りこぼし</li>
+  <li>12/15 の 76.6% は「正解字幕と重なった出力行 111 件」が母数で、測り方が違うので直接は比べられない</li>
+</ul>
+
+<h3>8-2. 誤りと Unknown を照合のしかたで分けた結果（行数）</h3>
+<table>
+  <tr><th>分類</th><th>誤り（厳しめ）</th><th>Unknown（厳しめ）</th><th>誤り（ゆるめ）</th></tr>
+  <tr><td>クラスタ単位（要対応）</td><td>15</td><td>2</td><td>15</td></tr>
+  <tr><td>個別（外れ値・区間ごと）</td><td>9</td><td>26</td><td>19</td></tr>
+  <tr><td>多数決</td><td>0</td><td>0</td><td>0</td></tr>
+  <tr><td>重なりなし</td><td>0</td><td>8</td><td>0</td></tr>
+</table>
+<ul>
+  <li>クラスタ単位の誤り 15 行の内訳は スライム → 大賢者 7 / スライム → ヴェルドラ 2 / 沢渡（・田村）→ 井沢静江 2 / ほか1行ずつ 4。
+    スライム → 大賢者 は、スライムの心の声・ナレーションが別のクラスタに分かれる話者分離側の問題（12/14 の分析と同じ）。
+    → 井沢静江 は SPEAKER_02（8区間、距離 0.294）がクラスタ単位で井沢静江になったもの</li>
+  <li>個別の誤り 9 行の内訳は スライム → 沢渡 3 / 田村 → 三上 2 / 田村 → 井沢静江 2 / 三上 → 井沢静江 2</li>
+  <li>クラスタ単位の Unknown 2 は、正解が2人の行で片方しか出力されなかった分（4行 × 0.5）。決めたルールでは「出力に実名の間違いが無ければ Unknown」に数えるため</li>
+  <li>不明ラベルは Unknown_05（SPEAKER_05 の区間ごと照合・25行）、Unknown_00（SPEAKER_00 の外れ値・1行）、Unknown（重なりなし・8行）。new_NN は 0 件</li>
+</ul>
+
+<h3>8-3. 測定中に見つかったこと</h3>
+<ul>
+  <li><strong>声紋DBのファイル名の文字の表し方</strong> … Spark の <code>voice_databases/転スラ/</code> のうち
+    <code>ヴェルドラ.wav</code> と <code>三上と子どものような声.wav</code> は、濁点が分かれた形（NFD、Mac で作ったファイル名に多い）だった。
+    出力の話者名もその形になり、正解字幕の「ヴェルドラ」と文字列が一致せず、最初の集計で「ヴェルドラ → ヴェルドラ」が 18 行の誤りに数えられた。
+    評価スクリプト側で名前の表し方をそろえるよう直した（テスト付き）。<strong>本処理の話者名（字幕・対応表）は今も NFD のまま</strong>で、台本CSVの話者名と比べる箇所があれば同じずれが起きる</li>
+  <li>Spark の Web サーバーは測定のため一度止め、新しいコードで起動し直した（HTTPS で応答を確認）</li>
+</ul>
 
 <footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
 </div>
