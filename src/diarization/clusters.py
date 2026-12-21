@@ -245,11 +245,8 @@ def identify_clusters(
     """クラスタ内の全区間から埋め込みを抽出し、品質に応じて照合の粒度を切り替える。
 
     固まったクラスタは代表値（外れ値を除いた重心）でクラスタ単位に照合し、
-    散らばったクラスタは区間ごとに照合する。
-
-    Raises:
-        RuntimeError: 埋め込みの抽出（無音の区間を除く）や照合に失敗した場合。
-            不明にすり替えると原因が隠れるので止める。
+    散らばったクラスタは区間ごとに照合する。埋め込みの抽出や照合に失敗しても
+    止めず、警告を出して続ける（照合できなかったところは ``Unknown_NN``）。
     """
     collect_representative_segments(diarization, assignments)
 
@@ -295,13 +292,11 @@ def _collect_cluster_embeddings(
     """クラスタ内の十分な長さの区間すべてから埋め込みを抽出する。
 
     短すぎる区間は特徴量が安定しないので外す。無音に近く特徴が取れない区間も、
-    話者分離の区間に混ざるのは避けられないので外して続ける。
+    話者分離の区間に混ざるのは避けられないので外して続ける。それ以外の理由で
+    切り出しや抽出に失敗した区間も、警告を出して外す（処理は止めない）。
 
     Returns:
         ``(区間の (開始秒, 終了秒) の並び, 同じ並び順の埋め込み)``。
-
-    Raises:
-        RuntimeError: 無音以外の理由で切り出しや抽出に失敗した場合。
     """
     segments: List[Tuple[float, float]] = []
     embeddings: List[np.ndarray] = []
@@ -320,11 +315,14 @@ def _collect_cluster_embeddings(
             )
             continue
         except Exception as e:
-            raise RuntimeError(
+            # 1区間の失敗で全体を止めない（ユーザー決定）。音声の読み込み・モデルの
+            # どこで起きるか限定できないので広く受け、場所と内容を警告に残す
+            logger.warning(
                 f"クラスタ {cluster_id} の区間 "
-                f"[{segment.start:.3f} - {segment.end:.3f}] の埋め込みを取り出せません"
-                f"でした: {e}"
-            ) from e
+                f"[{segment.start:.3f} - {segment.end:.3f}] の埋め込みを取り出せ"
+                f"なかったため飛ばします: {e!r}"
+            )
+            continue
         segments.append((float(segment.start), float(segment.end)))
         embeddings.append(to_unit_vector(embedding))
     return segments, embeddings
@@ -351,9 +349,22 @@ def _identify_whole_cluster(
 
     representative = centroid([embeddings[i] for i in kept] or list(embeddings))
     assignments.embeddings[cluster_id] = representative.reshape(1, -1)
-    matched, distance, candidates = identifier.match_within_threshold(
-        representative.reshape(1, -1)
-    )
+    try:
+        matched, distance, candidates = identifier.match_within_threshold(
+            representative.reshape(1, -1)
+        )
+    except Exception as e:
+        # 照合器の中で何が起きるか限定できないので広く受ける。止めずにバラして照合する
+        logger.warning(f"クラスタ {cluster_id} の重心の照合に失敗しました: {e!r}")
+        _identify_per_segment(
+            cluster_id,
+            segments,
+            embeddings,
+            identifier,
+            assignments,
+            "重心の照合に失敗したため",
+        )
+        return
     if matched is None:
         遠さ = f"（距離 {distance:.3f}）" if distance is not None else ""
         _identify_per_segment(
@@ -466,7 +477,8 @@ def _identify_by_representative_segment(
     """十分な長さの区間が1つも無かったクラスタを、代表区間だけで照合する。
 
     全区間が短いクラスタをまるごと落とさないための逃げ道。材料が短い区間1つしか
-    無いので、遠ければクラスタ丸ごと ``Unknown_NN`` にする。
+    無いので、遠ければクラスタ丸ごと ``Unknown_NN`` にする。切り出し・抽出・照合
+    に失敗したときも、警告を出してクラスタ丸ごと ``Unknown_NN`` にする。
 
     Raises:
         ValueError: 代表区間が記録されていない場合。
@@ -478,11 +490,22 @@ def _identify_by_representative_segment(
         f"クラスタ {cluster_id} は十分な長さの区間が無いため、"
         "代表区間だけで照合します。"
     )
-    waveform, sample_rate = audio_io.crop(str(wav_path), segment, mode="pad")
-    embedding = identifier.get_embedding_from_waveform(waveform, sample_rate)
-    assignments.embeddings[cluster_id] = embedding
     assignments.representative_clusters.add(cluster_id)
-    matched, distance, candidates = identifier.match_within_threshold(embedding)
+    try:
+        waveform, sample_rate = audio_io.crop(str(wav_path), segment, mode="pad")
+        embedding = identifier.get_embedding_from_waveform(waveform, sample_rate)
+        matched, distance, candidates = identifier.match_within_threshold(embedding)
+    except Exception as e:
+        # 無音・読み込み・モデルのどれで失敗しても照合できないことは同じなので広く受ける
+        logger.warning(
+            f"クラスタ {cluster_id} の代表区間 [{segment.start:.3f} - "
+            f"{segment.end:.3f}] を照合できなかったため Unknown にします: {e!r}"
+        )
+        name = unknown_speaker_label(cluster_id)
+        assignments.set_speaker(cluster_id, name, None, None)
+        _log_identification(cluster_id, name, None)
+        return
+    assignments.embeddings[cluster_id] = embedding
     name = matched if matched is not None else unknown_speaker_label(cluster_id)
     assignments.set_speaker(cluster_id, name, distance, candidates)
     _log_identification(cluster_id, name, distance)

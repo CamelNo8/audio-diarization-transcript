@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -98,15 +100,45 @@ def test_区間と埋め込みの数が合わないとエラーになる():
         identify_each_segment(_区間(2), _埋め込み(1), _擬似照合器([]), _クラスタ)
 
 
-def test_照合が失敗したらクラスタと区間の時刻を添えてエラーで止まる():
-    class _壊れた照合器(_擬似照合器):
-        def match_within_threshold(self, embedding):
-            raise RuntimeError("GPU が落ちた")
+class _壊れた照合器(_擬似照合器):
+    def match_within_threshold(self, embedding):
+        raise RuntimeError("GPU が落ちた")
 
-    with pytest.raises(RuntimeError, match=r"SPEAKER_06.*12\.500.*GPU が落ちた"):
+
+def test_照合が失敗した区間はUnknownになる():
+    結果 = identify_each_segment(
+        [(12.5, 14.0)], _埋め込み(1), _壊れた照合器([]), _クラスタ
+    )
+
+    assert (結果[0].speaker, 結果[0].nearest, 結果[0].distance) == (
+        "Unknown_06",
+        None,
+        None,
+    )
+
+
+def test_照合が失敗したらクラスタと区間の時刻を添えて警告が出る(caplog):
+    with caplog.at_level("WARNING"):
         identify_each_segment(
             [(12.5, 14.0)], _埋め込み(1), _壊れた照合器([]), _クラスタ
         )
+
+    assert re.search(r"SPEAKER_06.*12\.500.*GPU が落ちた", caplog.text)
+
+
+def test_照合が失敗しても残りの区間は照合される():
+    class _1回目だけ壊れる照合器(_擬似照合器):
+        def match_within_threshold(self, embedding):
+            if not hasattr(self, "_呼んだ"):
+                self._呼んだ = True
+                raise RuntimeError("GPU が落ちた")
+            return super().match_within_threshold(embedding)
+
+    結果 = identify_each_segment(
+        _区間(2), _埋め込み(2), _1回目だけ壊れる照合器([{"三上": 0.2}]), _クラスタ
+    )
+
+    assert [r.speaker for r in 結果] == ["Unknown_06", "三上"]
 
 
 def test_照合が成功する限りクラスタIDの形は問わない():

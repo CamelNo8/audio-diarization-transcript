@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from src.diarization.unknown_labels import is_unidentified, unknown_speaker_label
+from src.diarization.unknown_labels import (
+    is_unidentified,
+    subtitle_speaker_name,
+    unknown_speaker_label,
+)
 
 
 class Test未知の話者のラベル:
@@ -17,6 +21,15 @@ class Test未知の話者のラベル:
     def test_番号の無いクラスタIDはエラーになる(self):
         with pytest.raises(ValueError, match="SPEAKER_"):
             unknown_speaker_label("SPEAKER_")
+
+
+class Test最終字幕に出す話者名:
+    def test_番号付きのUnknownは番号を外す(self):
+        assert subtitle_speaker_name("Unknown_05") == "Unknown"
+
+    @pytest.mark.parametrize("name", ["三上", "Unknown", ""])
+    def test_それ以外はそのまま(self, name):
+        assert subtitle_speaker_name(name) == name
 
 
 class Test不明ラベルの判定:

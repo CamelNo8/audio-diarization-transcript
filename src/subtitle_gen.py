@@ -15,6 +15,7 @@ from pathlib import Path
 
 from src.common.csv_io import read_dict_rows
 from src.common.logging import configure_logging, get_logger
+from src.diarization.unknown_labels import subtitle_speaker_name
 from src.subtitle.report import is_unsubtitled_stt_row
 
 logger = get_logger(__name__)
@@ -130,7 +131,8 @@ def generate_srt_content(subtitle_data: list[dict[str, str]]) -> str:
     previous_speaker: str | None = None
 
     for subtitle_index, data in enumerate(subtitle_data, 1):
-        speaker = data["speaker"].strip()
+        # 比べるのも表示する名前。番号違いの Unknown は見た目が同じなので省く
+        speaker = subtitle_speaker_name(data["speaker"].strip())
         timestamp_line = f"{data['start_time']} --> {data['end_time']}"
         text_to_display = format_subtitle_text(
             speaker, data["subtitle_text"], previous_speaker

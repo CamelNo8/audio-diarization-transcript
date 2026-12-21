@@ -410,17 +410,73 @@ class Test不明話者のラベル:
 
 
 class Test照合中のエラー:
-    """照合のエラーは Unknown にすり替えず、そのまま止める。"""
+    """照合のエラーは警告を出して続け、照合できなかったところは Unknown_NN にする。"""
 
     def _壊れた判定(self, embedding):
         raise RuntimeError("GPU が落ちた")
 
-    def test_クラスタ単位の照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
+    def test_クラスタ単位の照合だけ失敗したらバラして照合される(
+        self, 波形を向きにする, tmp_path
+    ):
+        呼び出し = []
+
+        def 判定(embedding):
+            呼び出し.append(embedding)
+            if len(呼び出し) == 1:  # 最初の1回（重心での照合）だけ失敗させる
+                raise RuntimeError("GPU が落ちた")
+            return "三上", 0.1, {"三上": 0.1}
+
+        diarization = _分離結果(
+            [(float(i), float(i) + 2.0, "SPEAKER_00") for i in range(5)]
+        )
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(判定), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.speaker_at("SPEAKER_00", 0.5, 1.0)[0] == "三上"
+
+    def test_区間ごとの照合で失敗した区間はUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 2.0, "SPEAKER_04"), (1.0, 3.0, "SPEAKER_04")])
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization,
+            _擬似照合器(self._壊れた判定),
+            tmp_path / "x.wav",
+            assignments,
+        )
+
+        assert {a.speaker for a in assignments.segment_assignments["SPEAKER_04"]} == {
+            "Unknown_04"
+        }
+
+    def test_代表区間だけの照合で失敗したらクラスタ丸ごとUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 0.2, "SPEAKER_03")])
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization,
+            _擬似照合器(self._壊れた判定),
+            tmp_path / "x.wav",
+            assignments,
+        )
+
+        assert assignments.speaker_mapping["SPEAKER_03"] == "Unknown_03"
+
+    def test_クラスタ単位の照合の失敗は警告に残る(
+        self, 波形を向きにする, tmp_path, caplog
+    ):
         diarization = _分離結果(
             [(float(i), float(i) + 2.0, "SPEAKER_00") for i in range(5)]
         )
 
-        with pytest.raises(RuntimeError, match="GPU が落ちた"):
+        with caplog.at_level("WARNING"):
             clusters.identify_clusters(
                 diarization,
                 _擬似照合器(self._壊れた判定),
@@ -428,27 +484,7 @@ class Test照合中のエラー:
                 ClusterAssignments(),
             )
 
-    def test_区間ごとの照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
-        diarization = _分離結果([(0.0, 2.0, "SPEAKER_04"), (1.0, 3.0, "SPEAKER_04")])
-
-        with pytest.raises(RuntimeError, match="GPU が落ちた"):
-            clusters.identify_clusters(
-                diarization,
-                _擬似照合器(self._壊れた判定),
-                tmp_path / "x.wav",
-                ClusterAssignments(),
-            )
-
-    def test_代表区間だけの照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
-        diarization = _分離結果([(0.0, 0.2, "SPEAKER_03")])
-
-        with pytest.raises(RuntimeError, match="GPU が落ちた"):
-            clusters.identify_clusters(
-                diarization,
-                _擬似照合器(self._壊れた判定),
-                tmp_path / "x.wav",
-                ClusterAssignments(),
-            )
+        assert "SPEAKER_00" in caplog.text and "GPU が落ちた" in caplog.text
 
 
 class Test埋め込み抽出の失敗:
@@ -476,7 +512,31 @@ class Test埋め込み抽出の失敗:
 
         assert assignments.embedding_counts["SPEAKER_00"] == 2
 
-    def test_無音以外の抽出の失敗は止まる(self, 波形を向きにする, tmp_path):
+    def test_無音以外の抽出の失敗も飛ばして続ける(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "SPEAKER_00"),
+                (30.0, 32.0, "SPEAKER_00"),
+                (60.0, 62.0, "SPEAKER_00"),
+            ]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+
+        def 抽出(waveform, sample_rate):
+            if abs(float(np.asarray(waveform).reshape(-1)[1]) - 0.5) < 0.01:  # 30度
+                raise RuntimeError("切り出しに失敗")
+            return waveform
+
+        照合器.get_embedding_from_waveform = 抽出
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.embedding_counts["SPEAKER_00"] == 2
+
+    def test_全区間の抽出に失敗したクラスタは丸ごとUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
         diarization = _分離結果([(0.0, 2.0, "SPEAKER_00")])
         照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
 
@@ -484,8 +544,8 @@ class Test埋め込み抽出の失敗:
             raise RuntimeError("切り出しに失敗")
 
         照合器.get_embedding_from_waveform = 抽出
+        assignments = ClusterAssignments()
 
-        with pytest.raises(RuntimeError, match="切り出しに失敗"):
-            clusters.identify_clusters(
-                diarization, 照合器, tmp_path / "x.wav", ClusterAssignments()
-            )
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.speaker_mapping["SPEAKER_00"] == "Unknown_00"

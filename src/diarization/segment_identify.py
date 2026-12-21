@@ -13,7 +13,10 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
+from src.common.logging import get_logger
 from src.diarization.unknown_labels import unknown_speaker_label
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,8 @@ def identify_each_segment(
     Raises:
         ValueError: 区間と埋め込みの数が合わない場合。不明な区間があるのに
             クラスタIDが ``SPEAKER_数字`` の形でない場合。
-        RuntimeError: 照合に失敗した場合。クラスタIDと区間の時刻を添える。
+
+    照合に失敗した区間は、警告を出して ``Unknown_NN`` にする（処理は止めない）。
     """
     if len(segments) != len(embeddings):
         raise ValueError(
@@ -88,11 +92,20 @@ def _identify_one(
     try:
         speaker, distance, candidates = identifier.match_within_threshold(embedding)
     except Exception as e:
-        # 不明にすり替えると原因が隠れるので止める。どこで起きたかだけ添える
-        raise RuntimeError(
+        # 1区間の失敗で全体を止めない（ユーザー決定）。原因を追えるよう場所と内容を残す
+        # 照合器の中で何が起きるか（GPU・モデル）を限定できないので広く受ける
+        logger.warning(
             f"クラスタ {cluster_id} の区間 [{start:.3f} - {end:.3f}] の照合に"
-            f"失敗しました: {e}"
-        ) from e
+            f"失敗したため Unknown にします: {e!r}"
+        )
+        return SegmentAssignment(
+            start=start,
+            end=end,
+            speaker=unknown_speaker_label(cluster_id),
+            nearest=None,
+            distance=None,
+            candidate_distances=None,
+        )
 
     nearest = min(candidates, key=candidates.get) if candidates else None
     return SegmentAssignment(

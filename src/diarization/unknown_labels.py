@@ -38,6 +38,23 @@ def is_unidentified(label: str) -> bool:
     return label.startswith(UNKNOWN_LABEL_PREFIX) or label == NO_CLUSTER_LABEL
 
 
+def subtitle_speaker_name(name: str) -> str:
+    """最終字幕に出す話者名を返す。
+
+    見る人にとってクラスタ番号は意味が無いので、``Unknown_NN`` は番号を外して
+    ``Unknown`` にする。それ以外（実名・``Unknown``・空欄）はそのまま返す。
+
+    Args:
+        name: 対応表の話者名。
+
+    Returns:
+        字幕に表示する話者名。
+    """
+    if name.startswith(UNKNOWN_LABEL_PREFIX):
+        return NO_CLUSTER_LABEL
+    return name
+
+
 def _cluster_number(cluster_id: str) -> str:
     """クラスタIDから番号の部分（0埋めのまま）を取り出す。"""
     matched = _CLUSTER_ID_RE.match(cluster_id)

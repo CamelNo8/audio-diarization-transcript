@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 最終字幕の Unknown 表示と照合エラーで止めない</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>最終字幕の Unknown 表示と照合エラーで止めない</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status doing">実装中</span>（2026-12-22 チャットで決定。実機で重大な問題が無ければ push と Spark の git pull まで済ませてよいと承認済み）</p>
+</header>
+
+<h2>1. 目的</h2>
+<ul>
+  <li>人が見る<strong>最終字幕（Step 3）</strong>では、<code>Unknown_NN</code> をすべて <code>Unknown</code> と表示する</li>
+  <li>話者照合でエラーが起きても処理を止めず、<strong>警告を出して続ける</strong>（前回「止める」と決めたものを改める）</li>
+</ul>
+
+<h2>2. 決めたこと（2026-12-22 の質疑）</h2>
+<table>
+  <tr><th>項目</th><th>決定</th></tr>
+  <tr><td>Unknown にまとめる字幕</td><td><strong>最終字幕（Step 3、<code>src/subtitle_gen.py</code>）だけ</strong>。Step 1 の SRT・文字起こしCSV・対応表・ログは <code>Unknown_NN</code> のまま（Web のラベル付け・評価・Step 2 の n-gram が番号を使うため）</td></tr>
+  <tr><td>話者名の省略</td><td>最終字幕は「直前と同じ話者なら話者名を省く」。比べるのは<strong>表示する名前</strong>（Unknown にまとめた後）。Unknown_04 の次に Unknown_06 が来たら、2行目は話者名を省く（見た目はどちらも Unknown のため）</td></tr>
+  <tr><td>照合中のエラー</td><td>警告を出して続ける。照合できなかった区間・クラスタは <strong><code>Unknown_NN</code></strong>（未知の話者）にする</td></tr>
+</table>
+
+<h3>エラーが起きた場所ごとの扱い</h3>
+<table>
+  <tr><th>場所</th><th>今</th><th>変更後</th></tr>
+  <tr><td>声の特徴の取り出し（無音以外の失敗）</td><td>止める</td><td>警告を出して、その区間を照合の材料から外す（無音と同じ扱い）。全区間が外れたクラスタは C（代表区間1つ）に回る</td></tr>
+  <tr><td>A：クラスタ単位の照合</td><td>止める</td><td>警告を出して、重心が遠かったときと同じくバラして1区間ずつ照合する</td></tr>
+  <tr><td>A の外れ値・B：1区間ずつの照合</td><td>止める</td><td>警告を出して、その区間を <code>Unknown_NN</code> にする（一番近い話者・距離は空）</td></tr>
+  <tr><td>C：代表区間1つでの照合（切り出し・特徴の取り出しを含む）</td><td>止める</td><td>警告を出して、クラスタ丸ごと <code>Unknown_NN</code> にする</td></tr>
+</table>
+<p>警告には、クラスタID・区間の時刻・エラーの内容を必ず入れる（あとで原因を追えるように）。プログラムの作りの誤り（代表区間が記録されていない等）は、今までどおり止める。</p>
+
+<h2>3. 変更内容</h2>
+<ul>
+  <li><code>src/diarization/unknown_labels.py</code>: 最終字幕に出す名前を返す <code>subtitle_speaker_name</code> を足す（<code>Unknown_NN</code> → <code>Unknown</code>、それ以外はそのまま）</li>
+  <li><code>src/subtitle_gen.py</code>: 話者名を表示する前に上の関数を通す</li>
+  <li><code>src/diarization/segment_identify.py</code>: 照合のエラーを警告にして <code>Unknown_NN</code> を返す</li>
+  <li><code>src/diarization/clusters.py</code>: 特徴の取り出し・クラスタ単位の照合・代表区間の照合のエラーを警告にする</li>
+  <li><code>README.md</code>: 照合ロジックと Step 3 の説明を直す</li>
+  <li>報告書用エクセル（<code>temp/</code>）: 表2の「照合中のエラー」と「字幕」の行を直す</li>
+</ul>
+
+<h2>4. 仕様変更に伴って期待値が変わる既存テスト</h2>
+<table>
+  <tr><th>テスト</th><th>変更</th></tr>
+  <tr><td><code>test_segment_identify.py</code> の「照合が失敗したら…エラーで止まる」</td><td>「警告を出して Unknown_NN になる」に置き換える</td></tr>
+  <tr><td><code>test_cluster_gate.py</code> の <code>Test照合中のエラー</code>（3件）</td><td>止まらずに Unknown_NN になることを確かめる形に置き換える</td></tr>
+  <tr><td><code>test_cluster_gate.py</code> の「無音以外の抽出の失敗は止まる」</td><td>「無音以外の失敗も飛ばして続ける」に置き換える</td></tr>
+</table>
+
+<h2>5. やらないこと</h2>
+<ul>
+  <li>Step 1 の SRT・CSV・対応表・ログのラベルの変更</li>
+  <li>話者分離（pyannote）そのものや、文字起こしの失敗の扱いの変更</li>
+</ul>
+
+<h2>6. ToDo</h2>
+<div class="phase"><h3>フェーズ1</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（最終字幕の Unknown 表示と話者名の省略／各場所のエラーで止まらず Unknown_NN・警告が出る）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td>実装する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>3</td><td>全テスト・<code>ruff check</code>・README・エクセルをそろえる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td>commit・push し、Spark で転スラ第1話（Step 1〜3）を流して確かめ、git pull とサーバーの起動し直しまで済ませる</td><td><span class="status todo">未着手</span></td></tr></table></div>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

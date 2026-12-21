@@ -345,6 +345,36 @@ class TestSRTコンテンツの生成:
     def test_空のデータからは空文字が返る(self):
         assert generate_srt_content([]) == ""
 
+    def test_番号付きのUnknownはUnknownと表示される(self):
+        データ = [
+            {
+                "start_time": "00:00:01,000",
+                "end_time": "00:00:02,000",
+                "speaker": "Unknown_05",
+                "subtitle_text": "平和だな",
+            }
+        ]
+
+        assert "(Unknown)平和だな" in generate_srt_content(データ)
+
+    def test_番号違いのUnknownが続くと2件目は話者名が省かれる(self):
+        データ = [
+            {
+                "start_time": "00:00:01,000",
+                "end_time": "00:00:02,000",
+                "speaker": "Unknown_04",
+                "subtitle_text": "えっ",
+            },
+            {
+                "start_time": "00:00:03,000",
+                "end_time": "00:00:04,000",
+                "speaker": "Unknown_06",
+                "subtitle_text": "なに？",
+            },
+        ]
+
+        assert "\nなに？\n" in generate_srt_content(データ)
+
 
 class Test対応表からの字幕データ読み込み:
     """load_subtitle_data — 字幕生成に必要な4列だけを取り出す。"""
