@@ -50,7 +50,7 @@
 
 <header class="page">
   <h1>話者名の濁点の表し方をそろえる（NFC）</h1>
-  <div class="meta">2026-12-22 ／ ステータス: 完了（2026-12-22 承認・実装。全テスト 898 件と ruff check が通過）</div>
+  <div class="meta">2026-12-22 ／ ステータス: 完了（2026-12-22 承認・実装。全テスト 898 件と ruff check が通過。Spark 実機で確認済み）</div>
 </header>
 
 <h2>1. 何が困っているか</h2>
@@ -198,6 +198,36 @@ name = normalize_speaker_name(path.stem)   # 変更前: name = path.stem</code><
 <tr><td>5</td><td>評価スクリプトの <code>_normalize_name</code> を共通部品に置きかえる（別コミット）</td><td><span class="status done">完了</span></td></tr>
 <tr><td>6</td><td><code>APP_API_KEY= uv run pytest -q</code> と <code>uv run ruff check src tests</code> を通す</td><td><span class="status done">完了</span></td></tr>
 <tr><td>7</td><td>README に話者名の扱い（NFC にそろえる）を書く必要があるか確かめ、あれば更新する</td><td><span class="status done">完了</span></td></tr></table></div>
+
+<h2>7. Spark 実機での確認（2026-12-22・commit 025f188）</h2>
+<p>
+  Spark で動いている Web サーバーを止めずに済むよう、別の作業フォルダ（git worktree <code>~/yamada/dev/adt-nfc-check</code>）にこのブランチを置き、
+  CLI（<code>main.py</code>）で転スラ第1話（<code>temp/upload_audio_full.wav</code>）を流した。条件は前回の測定と同じ（声紋DB「転スラ」8名、しきい値 0.6）。
+  作業フォルダから流すと whisper のモデルを作業フォルダの <code>models/</code> に探しに行くため、<code>WHISPER_CPP_MODEL_DIR</code> で元のリポジトリの <code>models/</code> を指定した。
+</p>
+<h3>7-1. 出力の話者名の形</h3>
+<table>
+  <tr><th>出力</th><th>前回（main・NFD のファイル名そのまま）</th><th>今回</th></tr>
+  <tr><td>字幕（SRT）</td><td>ヴェルドラ 20 か所すべて NFD</td><td>すべて NFC</td></tr>
+  <tr><td>対応表（CSV）・<code>logs/diarization_transcript.csv</code></td><td>NFD</td><td>すべて NFC（NFD の文字は0）</td></tr>
+  <tr><td><code>logs/speaker_distances.csv</code> / <code>speaker_matching.csv</code> / <code>unknown_segments.csv</code></td><td>NFD</td><td>すべて NFC</td></tr>
+  <tr><td>実行ログの「Speaker registered」</td><td>NFD</td><td>8名すべて NFC</td></tr>
+</table>
+<p>
+  実行ログで NFD のまま残るのは、実際のファイル名・パスを書いている部分（「埋め込みキャッシュ HIT: ヴェルドラ.wav」と登録音声のパス）だけ。
+  これはファイル名そのものなので正しい。埋め込みキャッシュは当たっており、再計算は起きていない。
+</p>
+<h3>7-2. 結果が変わっていないこと</h3>
+<ul>
+  <li>前回の出力を NFC にそろえたものと比べると、字幕（SRT）と <code>speaker_matching.csv</code> は完全一致した。</li>
+  <li>
+    <code>speaker_distances.csv</code> と <code>unknown_segments.csv</code> は<strong>話者の列の並び順だけ</strong>が変わった
+    （前回: ヴェルドラ, スライム, … → 今回: スライム, ヴェルドラ, …）。話者を名前の文字コード順に並べており、
+    NFD の「ウ」（U+30A6）は「ス」より前、NFC の「ヴ」（U+30F4）は後ろになるため。列名で突き合わせた値は完全一致した。
+  </li>
+  <li><code>diarization_transcript.csv</code> と対応表 CSV の違いは、コサイン距離の最後の桁（最大 0.000001）だけ。GPU 計算の丸めの揺れで、話者の判定は1行も変わっていない。</li>
+  <li>評価スクリプトの認識率は前回と同じ（厳しめ 72.5% / ゆるめ 78.4%、誤りの内訳も同じ）。評価側はもともと NFC にそろえていたため、変わらないのが正しい。</li>
+</ul>
 
 <footer class="page">関連: docs/specs/archive/2026-12-22_不明話者ラベルの整理と話者照合の評価.html ／ commit 4737483（評価側の対処）</footer>
 
