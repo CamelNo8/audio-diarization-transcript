@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 話者名の濁点の表し方をそろえる（NFC）</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-50: #e8f1fe;
+    --gray-50: #f2f2f2; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --yellow-900: #927200;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>話者名の濁点の表し方をそろえる（NFC）</h1>
+  <div class="meta">2026-12-22 ／ ステータス: 完了（2026-12-22 承認・実装。全テスト 898 件と ruff check が通過）</div>
+</header>
+
+<h2>1. 何が困っているか</h2>
+<p>
+  Spark の声紋DB <code>voice_databases/転スラ/</code> のうち、<code>ヴェルドラ.wav</code> と
+  <code>三上と子どものような声.wav</code> はファイル名の濁点が<strong>分かれた形（NFD）</strong>になっている。
+  Mac で作ったファイル名によくある形で、「ヴ」が「ウ」＋「゛」の2文字になっている。
+</p>
+<p>
+  話者名はファイル名（拡張子なし）をそのまま使うため、字幕・対応表・ログの話者名も NFD になる。
+  見た目は同じ「ヴェルドラ」でも、台本CSVや正解字幕の「ヴェルドラ」（濁点が1文字に<strong>合成された形＝NFC</strong>）とは
+  文字列として一致しない。
+</p>
+<p>
+  評価スクリプト（<code>src/evaluation/speaker_accuracy.py</code>）は読むときに NFC へそろえて対処済み（commit 4737483）。
+  本処理の出力はまだ NFD のまま。
+</p>
+
+<h2>2. 調べた結果：話者名の入口は1か所</h2>
+<table>
+  <tr><th>場所</th><th>役割</th><th>今回の扱い</th></tr>
+  <tr>
+    <td><code>src/diarization/registry.py</code> の <code>collect_registry_files</code></td>
+    <td>声紋DBのフォルダを読み、<code>{話者名: パス}</code> を作る。話者名は <code>path.stem</code></td>
+    <td><strong>ここで NFC にそろえる</strong></td>
+  </tr>
+  <tr>
+    <td><code>src/speaker_verification.py</code> の <code>load_verifier</code></td>
+    <td>上の結果を照合器に登録する（<code>register_speaker(name, path)</code>）</td>
+    <td>変更なし（NFC の名前を受け取るだけ）</td>
+  </tr>
+  <tr>
+    <td>照合器 → クラスタの割り当て → 字幕（SRT）・対応表・照合ログ</td>
+    <td>すべて照合器に登録された名前をそのまま使う</td>
+    <td>変更なし（入口で直せば全部 NFC になる）</td>
+  </tr>
+  <tr>
+    <td><code>src/subtitle/ngram.py</code>（n-gram の話者確認）</td>
+    <td>同じデータの中（台本どうし／音声認識どうし）で話者が同じかを比べる</td>
+    <td>変更なし。台本と音声認識の話者名を直接 <code>==</code> で比べる箇所は本処理には無い</td>
+  </tr>
+  <tr>
+    <td>Web の声紋DB画面（<code>src/voice_db/registry.py</code> の <code>list_speakers</code> など）</td>
+    <td>ファイルの一覧表示・改名・削除。ファイル名そのものを扱う</td>
+    <td>新規登録（<code>add_speaker_file</code> / <code>add_speaker_clips</code>）だけ NFC にそろえる（3-3）。一覧・改名・削除は変えない。既存ファイル名で引くため、名前を変えると実ファイルと食い違う</td>
+  </tr>
+</table>
+<p>
+  埋め込みのキャッシュは<strong>ファイルのパス</strong>で引いているので、名前を NFC にしても再計算は起きない。
+</p>
+
+<h2>3. 変更内容</h2>
+<h3>3-1. 共通部品を1つ作る</h3>
+<pre><code># src/common/speaker_names.py（新規）
+def normalize_speaker_name(name: str) -> str:
+    """話者名の濁点・半濁点の表し方を、合成した形（NFC）にそろえる。"""
+    return unicodedata.normalize("NFC", name)</code></pre>
+<p>
+  「話者名を NFC にそろえる」処理が、読み込み口・新規登録・評価スクリプトの3か所に出てくるので、
+  なぜ必要かの説明ごと1つの部品にまとめる（規約 3.3）。
+  NFKC（全角英数を半角にする等）は使わない。名前の見た目そのものを変えず、濁点の表し方だけをそろえる。
+</p>
+
+<h3>3-2. 読み込み口でそろえる（字幕・対応表・ログに効く）</h3>
+<pre><code># src/diarization/registry.py（collect_registry_files の中）
+name = normalize_speaker_name(path.stem)   # 変更前: name = path.stem</code></pre>
+<ul>
+  <li>docstring の「話者名はファイル名の stem」に「NFC にそろえる」を書き足す。<code>load_verifier</code> の docstring も同じく直す。</li>
+  <li>
+    副次効果：Linux（Spark）では NFC と NFD の同名ファイルが別ファイルとして同居できる。
+    そろえた結果同じ名前になれば、既存の「stem が重複しています」エラーで止まる
+    （見た目が同じ2人の話者が黙って並ぶよりよい）。
+  </li>
+</ul>
+
+<h3>3-3. 新規登録のときのファイル名もそろえる（2026-12-22 ユーザー回答で追加）</h3>
+<table>
+  <tr><th>関数（<code>src/voice_db/registry.py</code>）</th><th>変更</th><th>この関数を通る画面</th></tr>
+  <tr>
+    <td><code>add_speaker_file</code></td>
+    <td>保存先のファイル名（<code>dest_filename</code>、省略時は元のファイル名）を NFC にしてから保存する</td>
+    <td>声紋DB画面の音声アップロード／文字起こし画面の声紋アップロード／不明話者のラベル付け</td>
+  </tr>
+  <tr>
+    <td><code>add_speaker_clips</code></td>
+    <td>話者名を最初に NFC にしてから、素材フォルダ <code>_clips/&lt;話者名&gt;/</code> と <code>&lt;話者名&gt;.wav</code> を作る</td>
+    <td>声紋DB画面の「クリップをまとめて登録」</td>
+  </tr>
+</table>
+<ul>
+  <li>パス操作のチェック（<code>Path(...).name</code> と一致するか）は今までどおり先に行い、そのあとでそろえる。</li>
+  <li><strong>改名（<code>rename_speaker</code>）・削除・一覧表示は変えない。</strong>既存のファイル名で引くので、ここで名前を変えると NFD の既存ファイルが見つからなくなる。</li>
+  <li><code>sanitize_name</code> も変えない。素材フォルダの検索（<code>list_clips</code>）でも使われており、ここで NFC にすると NFD の既存素材フォルダが Linux で見つからなくなるため。</li>
+  <li>Spark 上の既存ファイル（NFD）は<strong>改名しない</strong>（2026-12-22 ユーザー回答）。読み込み口でそろうので出力は NFC になる。</li>
+</ul>
+
+<h3>3-4. 評価スクリプトを共通部品に置きかえる（別コミット）</h3>
+<p>
+  <code>src/evaluation/speaker_accuracy.py</code> の <code>_normalize_name</code> の中身を
+  <code>normalize_speaker_name(name.strip())</code> にする。振る舞いは変えない（既存テストで確認）。
+  機能追加とリファクタリングを混ぜないため、コミットを分ける。
+</p>
+
+<h2>4. テスト（TDD）</h2>
+<table>
+  <tr><th>種別</th><th>テスト名（案）</th><th>ファイル</th></tr>
+  <tr><td>正常系</td><td><code>test_濁点が分かれた名前は合成した形になる</code></td><td>tests/test_common_speaker_names.py（新規）</td></tr>
+  <tr><td>境界値</td><td><code>test_合成した形の名前はそのまま返る</code></td><td>同上</td></tr>
+  <tr><td>境界値</td><td><code>test_空文字はそのまま返る</code></td><td>同上</td></tr>
+  <tr><td>境界値</td><td><code>test_全角英数は半角にしない</code>（NFKC にしていないことの確認）</td><td>同上</td></tr>
+  <tr><td>正常系</td><td><code>test_濁点が分かれたファイル名でも話者名は合成した形になる</code></td><td>tests/test_diarization_registry.py</td></tr>
+  <tr><td>異常系</td><td><code>test_そろえると同じ名前になるファイルが2つあるとエラーになる</code></td><td>同上</td></tr>
+  <tr><td>正常系</td><td><code>test_濁点が分かれたファイル名で登録すると合成した形のファイル名で保存される</code>（<code>add_speaker_file</code>）</td><td>tests/test_voice_db.py</td></tr>
+  <tr><td>正常系</td><td><code>test_濁点が分かれた話者名でクリップを登録すると合成した形の名前で保存される</code>（<code>add_speaker_clips</code>）</td><td>同上</td></tr>
+</table>
+<p>
+  評価スクリプトの置きかえは、既存の <code>tests/test_evaluation_speaker_accuracy.py</code>（NFD を扱うテストあり）が通ることで確かめる。
+</p>
+<div class="banner warn">
+  <h3>テストの注意（Mac の APFS）</h3>
+  <p>
+    Mac（APFS）は NFC と NFD を同じ名前として扱う。そのため
+    「2つのファイルを同居させる」異常系テストはディレクトリの読み出し（<code>Path.iterdir</code>）をモックして作る
+    （ファイルとのやりとりのモックなので規約 1.4 の範囲内）。
+    また保存後のファイル名を確かめるテストは、<code>exists()</code> ではなく
+    <code>iterdir()</code> で返る実際の名前が NFC かどうかを比べる（APFS では <code>exists()</code> がどちらの形でも真になるため）。
+  </p>
+</div>
+
+<h2>5. 決定事項（2026-12-22 ユーザー回答）</h2>
+<ul>
+  <li>仕様（読み込み口で NFC にそろえる）: <strong>このまま実装</strong></li>
+  <li>Spark 上の既存ファイルの改名: <strong>しない</strong></li>
+  <li>Web からの新規登録: <strong>NFC にそろえる</strong>（3-3）。改名は「新規登録」に含めず、今回は変えない</li>
+</ul>
+
+<h2>6. ToDo</h2>
+<div class="phase"><h3>フェーズ1: 共通部品と読み込み口</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>共通部品と読み込み口の失敗するテストを書き、Red の出力を確かめる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td><code>src/common/speaker_names.py</code> を作り、<code>collect_registry_files</code> で使う（docstring も直す）</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ2: 新規登録</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>3</td><td><code>add_speaker_file</code> / <code>add_speaker_clips</code> の失敗するテストを書き、Red の出力を確かめる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td>2つの関数で名前を NFC にそろえる</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ3: 仕上げ</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>5</td><td>評価スクリプトの <code>_normalize_name</code> を共通部品に置きかえる（別コミット）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td><code>APP_API_KEY= uv run pytest -q</code> と <code>uv run ruff check src tests</code> を通す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>7</td><td>README に話者名の扱い（NFC にそろえる）を書く必要があるか確かめ、あれば更新する</td><td><span class="status done">完了</span></td></tr></table></div>
+
+<footer class="page">関連: docs/specs/archive/2026-12-22_不明話者ラベルの整理と話者照合の評価.html ／ commit 4737483（評価側の対処）</footer>
+
+</div>
+</body>
+</html>

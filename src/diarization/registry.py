@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from src.common.logging import get_logger
+from src.common.speaker_names import normalize_speaker_name
 from src.diarization.pipeline import (
     extract_embedding_model,
     get_cached_pipeline,
@@ -116,11 +117,13 @@ def collect_registry_files(registry_dir: Path) -> dict[str, Path]:
         registry_dir: 登録用音声を置いたディレクトリ。
 
     Returns:
-        ``{話者名: パス}``。話者名はファイル名の stem。
+        ``{話者名: パス}``。話者名はファイル名の stem を NFC にそろえたもの
+        （Mac で作ったファイル名の濁点の分かれた形を、台本の名前と一致させるため）。
 
     Raises:
         NotADirectoryError: ディレクトリが存在しない場合。
-        ValueError: ファイル名の stem が空、重複、または対象ファイルが無い場合。
+        ValueError: ファイル名の stem が空、重複（NFC にそろえて同じになるものを含む）、
+            または対象ファイルが無い場合。
     """
     if not registry_dir.is_dir():
         raise NotADirectoryError(f"声紋登録ディレクトリが存在しません: {registry_dir}")
@@ -131,7 +134,7 @@ def collect_registry_files(registry_dir: Path) -> dict[str, Path]:
             continue
         if path.suffix.lower() not in SUPPORTED_REGISTRY_EXTENSIONS:
             continue
-        name = path.stem
+        name = normalize_speaker_name(path.stem)
         if not name:
             raise ValueError(f"ファイル名が空のため登録できません: {path}")
         if name in parsed:

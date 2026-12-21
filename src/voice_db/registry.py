@@ -22,6 +22,7 @@ from typing import List, Dict, Optional
 
 from src.common.audio import concat_audio, probe_duration_sec
 from src.common.logging import get_logger
+from src.common.speaker_names import normalize_speaker_name
 from src.config import (
     CLIPS_DIR_NAME,
     DEFAULT_VOICE_DB_ROOT,
@@ -239,6 +240,8 @@ def add_speaker_file(
 
     dest_filename を省略すると src_path.name を使用。
     既存ファイルがある場合は上書きする。
+    ファイル名は濁点の表し方を NFC にそろえて保存する（話者名が台本の名前と
+    一致するように。:mod:`src.common.speaker_names` 参照）。
     """
     dst_dir = database_dir(db_name)
     if dest_filename is None:
@@ -251,7 +254,7 @@ def add_speaker_file(
             f"対応していない拡張子: {safe_filename} "
             f"(対応: {sorted(SUPPORTED_AUDIO_EXTENSIONS)})"
         )
-    dst = dst_dir / safe_filename
+    dst = dst_dir / normalize_speaker_name(safe_filename)
     shutil.copyfile(src_path, dst)
     return dst
 
@@ -311,6 +314,7 @@ def add_speaker_clips(
     素材を ``_clips/<話者名>/`` へ連番付きで保存し、そこにある**全素材**を
     連結して ``<話者名>.wav`` を作る。既に同じ話者名があれば、既存の素材も
     含めて繋ぎ直す（あとからクリップを足せるようにするため）。
+    話者名は濁点の表し方を NFC にそろえてから使う。
 
     Args:
         db_name: 登録先の DB 名。
@@ -348,6 +352,7 @@ def add_speaker_clips(
                 f"(対応: {sorted(SUPPORTED_AUDIO_EXTENSIONS)})"
             )
 
+    speaker_name = normalize_speaker_name(speaker_name)
     dest_dir = clips_dir(db_name, speaker_name)
     next_number = len(list_clips(db_name, speaker_name)) + 1
     for clip, clip_name in zip(clip_paths, clip_names):

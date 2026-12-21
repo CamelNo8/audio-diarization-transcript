@@ -6,6 +6,7 @@ DB名・ファイル名の検証（規約7.1）と、削除がゴミ箱への退
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -378,6 +379,50 @@ class Test複数クリップをまとめて1人として登録する:
 
         with pytest.raises(ValueError, match="数が合いません"):
             vdb.add_speaker_clips("会議A", "太郎", clips, ["a.wav"])
+
+
+class Test新規登録の話者名は濁点を合成した形にそろう:
+    """Mac で作ったファイル名は濁点が分かれた形（NFD）になりやすい。
+
+    Mac（APFS）では ``exists()`` がどちらの形でも真になるため、
+    ディレクトリから実際に返る名前で確かめる。
+    """
+
+    分解 = unicodedata.normalize("NFD", "ヴェルドラ")
+
+    def test_濁点が分かれたファイル名で登録すると合成した形のファイル名で保存される(
+        self, tmp_path
+    ):
+        vdb.create_database("会議A")
+        src = tmp_path / "upload.wav"
+        src.write_bytes(b"dummy audio")
+
+        vdb.add_speaker_file("会議A", src, dest_filename=f"{self.分解}.wav")
+
+        保存名 = [p.name for p in vdb.database_dir("会議A").iterdir() if p.is_file()]
+        assert 保存名 == ["ヴェルドラ.wav"]
+
+    def test_濁点が分かれた話者名でクリップを登録すると合成した形の名前で保存される(
+        self, tmp_path, 連結をモックにする
+    ):
+        vdb.create_database("会議A")
+        clips = _make_clip_files(tmp_path, ["a.wav"])
+
+        vdb.add_speaker_clips("会議A", self.分解, clips)
+
+        保存名 = [p.name for p in vdb.database_dir("会議A").iterdir() if p.is_file()]
+        assert 保存名 == ["ヴェルドラ.wav"]
+
+    def test_濁点が分かれた話者名でクリップを登録すると素材フォルダも合成した形になる(
+        self, tmp_path, 連結をモックにする
+    ):
+        vdb.create_database("会議A")
+        clips = _make_clip_files(tmp_path, ["a.wav"])
+
+        vdb.add_speaker_clips("会議A", self.分解, clips)
+
+        素材フォルダ = vdb.database_dir("会議A") / vdb.CLIPS_DIR_NAME
+        assert [p.name for p in 素材フォルダ.iterdir()] == ["ヴェルドラ"]
 
 
 class Test素材フォルダが照合や一覧に混ざらない:

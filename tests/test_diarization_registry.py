@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import os
+import unicodedata
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -148,3 +150,26 @@ class Test識別器のキャッシュ:
         assert 二回目 is 最初
         assert 二回目.registry_embeddings == {}
         assert 二回目.threshold == 0.3
+
+
+class Test登録ファイルの話者名:
+    def test_濁点が分かれたファイル名でも話者名は合成した形になる(self, tmp_path):
+        分解 = unicodedata.normalize("NFD", "ヴェルドラ")
+        (tmp_path / f"{分解}.wav").write_bytes(b"")
+
+        登録ファイル = registry.collect_registry_files(tmp_path)
+
+        assert list(登録ファイル) == ["ヴェルドラ"]
+
+    def test_そろえると同じ名前になるファイルが2つあるとエラーになる(
+        self, tmp_path, monkeypatch
+    ):
+        # Mac（APFS）は NFC と NFD を同じ名前として扱い同居させられないため、
+        # Linux（Spark）で起きる「2つ並んでいる」状況をディレクトリの読み出しで作る
+        合成 = tmp_path / "ヴェルドラ.wav"
+        分解 = tmp_path / f"{unicodedata.normalize('NFD', 'ヴェルドラ')}.wav"
+        monkeypatch.setattr(Path, "iterdir", lambda self: iter([合成, 分解]))
+        monkeypatch.setattr(Path, "is_file", lambda self: True)
+
+        with pytest.raises(ValueError, match="重複"):
+            registry.collect_registry_files(tmp_path)

@@ -231,6 +231,7 @@ HF_HUB_OFFLINE=0 uv run python main.py 対象の会議録音.mp4
 
 音声特徴を登録する音声をひとつのディレクトリにまとめ、`--registry_dir` で指定します。
 直下の対応音声（`.wav .mp3 .m4a .flac .mp4 .mov .ogg .opus .aac .wma`）を自動登録し、**話者名はファイル名（拡張子なし）**がそのまま使われます。
+ただし濁点・半濁点の表し方だけは NFC（「ヴ」を1文字にした形）にそろえます。Mac で作ったファイル名は「ウ＋゛」に分かれた形（NFD）になりやすく、そのままだと台本や正解字幕の「ヴ」と一致しないためです。Web UI から新しく登録するファイル名も同じく NFC で保存します。
 
 ```bash
 # 登録話者ありで実行（voiceprints/UserA.wav, UserB.wav → UserA, UserB として登録）
@@ -626,6 +627,7 @@ audio-diarization-transcript/
 │   │   ├── files.py            #   一時ファイルの後始末
 │   │   ├── filenames.py        #   出力ファイル名の検証（パストラバーサル対策）
 │   │   ├── logging.py          #   ロギング設定と get_logger
+│   │   ├── speaker_names.py    #   話者名の濁点の表し方を NFC にそろえる
 │   │   └── timecode.py         #   時刻文字列 ⇔ 秒の相互変換
 │   ├── cli/runner.py           # CLI 本体（引数解析 → 窓口2 → 窓口1）
 │   ├── diarization/            # 窓口1・2 の中身（前処理・話者分離・照合）
