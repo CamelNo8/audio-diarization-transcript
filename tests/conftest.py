@@ -110,7 +110,7 @@ class FakeAudioProcessor:
 
 
 class FakeSpeakerIdentifier:
-    """話者照合モデルの代役。登録は記録するだけ、照合は常に Unknown を返す。"""
+    """話者照合モデルの代役。登録は記録するだけ、照合は常に「該当なし」を返す。"""
 
     def __init__(self) -> None:
         self.registered: List[Tuple[str, Path]] = []
@@ -120,10 +120,8 @@ class FakeSpeakerIdentifier:
     def register_speaker(self, name: str, path: Path) -> None:
         self.registered.append((name, path))
 
-    def identify_from_audio_path(
-        self, path: Path
-    ) -> Tuple[str, float, List[Tuple[str, float]]]:
-        return "Unknown_1", 1.0, []
+    def identify_from_audio_path(self, path: Path) -> Tuple[Optional[str], float, dict]:
+        return None, 1.0, {}
 
 
 @pytest.fixture

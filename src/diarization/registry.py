@@ -62,7 +62,6 @@ def get_cached_speaker_identifier(
     if cached is not None:
         cached.threshold = threshold
         cached.registry_embeddings = {}
-        cached.unknown_counter = 1
         return cached
 
     if not hf_token:

@@ -24,6 +24,10 @@ LOG_HEADER = [
     "speaker",
     "text",
     "cosine_distance",
+    # 話者名がどの照合で決まったか（config.MATCH_METHOD_*）
+    "match_method",
+    # しきい値を無視して最も近かった登録話者。距離が無い行は空
+    "nearest",
 ]
 
 

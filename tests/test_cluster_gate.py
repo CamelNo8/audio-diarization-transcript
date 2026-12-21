@@ -12,6 +12,7 @@ from pyannote.core import Annotation, Segment
 from src.common.vectors import to_unit_vector
 from src.diarization import clusters
 from src.diarization.clusters import ClusterAssignments
+from src.diarization.speaker_identifier import SilentSegmentError
 
 
 def _方向(度: float) -> np.ndarray:
@@ -25,23 +26,30 @@ class _擬似照合器:
     def __init__(self, 判定):
         self.判定 = 判定
         self.calls: list[np.ndarray] = []
-        self._unknown = 0
 
     def get_embedding_from_waveform(self, waveform, sample_rate):
         return waveform
 
-    def identify_speaker_with_distances(self, embedding):
-        self.calls.append(embedding)
-        return self.判定(embedding)
-
     def match_within_threshold(self, embedding):
-        # 区間ごとの照合はこちらを通る。呼ばれた回数は同じように数える。
+        # クラスタ単位・区間ごとのどちらの照合もここを通る
         self.calls.append(embedding)
         return self.判定(embedding)
 
-    def _next_unknown_name(self):
-        self._unknown += 1
-        return f"Unknown_{self._unknown:02d}"
+
+def _遠い(embedding):
+    """どの登録話者からも 0.6 より遠い、という判定。"""
+    return None, 0.9, {"三上": 0.9}
+
+
+#: 0〜8度に5本、170度に1本。凝集度は低くないが 170度が外れ値になる。
+_外れ値つき = [
+    (0.0, 2.0, "SPEAKER_00"),
+    (2.0, 4.0, "SPEAKER_00"),
+    (4.0, 6.0, "SPEAKER_00"),
+    (6.0, 8.0, "SPEAKER_00"),
+    (8.0, 10.0, "SPEAKER_00"),
+    (170.0, 172.0, "SPEAKER_00"),
+]
 
 
 def _分離結果(区間ごとのクラスタ: list[tuple[float, float, str]]) -> Annotation:
@@ -289,3 +297,170 @@ class Test外れ値区間の個別照合:
         clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
 
         assert len(assignments.segment_assignments["A"]) == 2
+
+
+class Test不明話者のラベル:
+    """不明になった理由ごとに、元のクラスタ番号の付いたラベルにする。"""
+
+    def test_まとまっているのに誰とも遠いクラスタはnewになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果(
+            [(float(i), float(i) + 2.0, "SPEAKER_02") for i in range(5)]
+        )
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.speaker_mapping["SPEAKER_02"] == "new_02"
+
+    def test_newのクラスタでも距離は記録される(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [(float(i), float(i) + 2.0, "SPEAKER_02") for i in range(5)]
+        )
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.distance_mapping["SPEAKER_02"] == 0.9
+
+    def test_外れ値の区間が遠ければ元のクラスタ番号のUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        def 判定(embedding):
+            if float(np.asarray(embedding).reshape(-1)[0]) < 0:
+                return _遠い(embedding)
+            return "三上", 0.1, {"三上": 0.1}
+
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            _分離結果(_外れ値つき), _擬似照合器(判定), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.speaker_at("SPEAKER_00", 170.5, 171.0)[0] == "Unknown_00"
+        assert assignments.speaker_mapping["SPEAKER_00"] == "三上"
+
+    def test_区間ごとに照合して遠い区間は元のクラスタ番号のUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 2.0, "SPEAKER_04"), (1.0, 3.0, "SPEAKER_04")])
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
+        )
+
+        assert {a.speaker for a in assignments.segment_assignments["SPEAKER_04"]} == {
+            "Unknown_04"
+        }
+
+    def test_代表区間だけで照合して遠ければUnknownになる(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 0.2, "SPEAKER_03"), (10.0, 10.3, "SPEAKER_03")])
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.speaker_mapping["SPEAKER_03"] == "Unknown_03"
+
+    def test_代表区間だけで照合したクラスタが記録される(
+        self, 波形を向きにする, tmp_path
+    ):
+        diarization = _分離結果([(0.0, 0.2, "SPEAKER_03")])
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.representative_clusters == {"SPEAKER_03"}
+
+
+class Test照合中のエラー:
+    """照合のエラーは Unknown にすり替えず、そのまま止める。"""
+
+    def _壊れた判定(self, embedding):
+        raise RuntimeError("GPU が落ちた")
+
+    def test_クラスタ単位の照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [(float(i), float(i) + 2.0, "SPEAKER_00") for i in range(5)]
+        )
+
+        with pytest.raises(RuntimeError, match="GPU が落ちた"):
+            clusters.identify_clusters(
+                diarization,
+                _擬似照合器(self._壊れた判定),
+                tmp_path / "x.wav",
+                ClusterAssignments(),
+            )
+
+    def test_区間ごとの照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果([(0.0, 2.0, "SPEAKER_04"), (1.0, 3.0, "SPEAKER_04")])
+
+        with pytest.raises(RuntimeError, match="GPU が落ちた"):
+            clusters.identify_clusters(
+                diarization,
+                _擬似照合器(self._壊れた判定),
+                tmp_path / "x.wav",
+                ClusterAssignments(),
+            )
+
+    def test_代表区間だけの照合で失敗すると止まる(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果([(0.0, 0.2, "SPEAKER_03")])
+
+        with pytest.raises(RuntimeError, match="GPU が落ちた"):
+            clusters.identify_clusters(
+                diarization,
+                _擬似照合器(self._壊れた判定),
+                tmp_path / "x.wav",
+                ClusterAssignments(),
+            )
+
+
+class Test埋め込み抽出の失敗:
+    """無音の区間だけは飛ばし、それ以外の失敗は止める。"""
+
+    def test_無音の区間は飛ばして残りで照合する(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果(
+            [
+                (0.0, 2.0, "SPEAKER_00"),
+                (30.0, 32.0, "SPEAKER_00"),
+                (60.0, 62.0, "SPEAKER_00"),
+            ]
+        )
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+
+        def 抽出(waveform, sample_rate):
+            if abs(float(np.asarray(waveform).reshape(-1)[1]) - 0.5) < 0.01:  # 30度
+                raise SilentSegmentError("ノルムが 0 です")
+            return waveform
+
+        照合器.get_embedding_from_waveform = 抽出
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(diarization, 照合器, tmp_path / "x.wav", assignments)
+
+        assert assignments.embedding_counts["SPEAKER_00"] == 2
+
+    def test_無音以外の抽出の失敗は止まる(self, 波形を向きにする, tmp_path):
+        diarization = _分離結果([(0.0, 2.0, "SPEAKER_00")])
+        照合器 = _擬似照合器(lambda e: ("三上", 0.1, {"三上": 0.1}))
+
+        def 抽出(waveform, sample_rate):
+            raise RuntimeError("切り出しに失敗")
+
+        照合器.get_embedding_from_waveform = 抽出
+
+        with pytest.raises(RuntimeError, match="切り出しに失敗"):
+            clusters.identify_clusters(
+                diarization, 照合器, tmp_path / "x.wav", ClusterAssignments()
+            )

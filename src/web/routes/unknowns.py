@@ -21,7 +21,6 @@ from src.common.logging import get_logger
 from src.config import (
     DEFAULT_DIARIZATION_MODEL,
     DEFAULT_SPEAKER_THRESHOLD,
-    UNKNOWN_LABEL_PREFIX,
 )
 from src.web import jobs
 from src.web.errors import WebInputError
@@ -334,7 +333,7 @@ def _rematch_remaining(
             logger.warning(f"再照合失敗 (cluster {cluster['cluster_id']}): {e}")
             continue
         cluster["distance"] = distance
-        if name.startswith(UNKNOWN_LABEL_PREFIX):
+        if name is None:
             continue
         cluster["resolved"] = True
         cluster["resolved_name"] = name

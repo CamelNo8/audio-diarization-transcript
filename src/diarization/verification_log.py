@@ -20,9 +20,9 @@ from src.common.logging import get_logger
 from src.config import (
     SPEAKER_DISTANCES_LOG_NAME,
     SPEAKER_MATCHING_LOG_NAME,
-    UNKNOWN_LABEL_PREFIX,
 )
 from src.diarization.clusters import ClusterAssignments
+from src.diarization.unknown_labels import is_unidentified
 from src.diarization.unknown_log import write_unknown_log
 
 logger = get_logger(__name__)
@@ -74,7 +74,7 @@ def _matching_rows(assignments: ClusterAssignments) -> list[list[str]]:
                 second_label,
                 _format_score(second_score),
                 _format_score(_margin(distance, second_score)),
-                "yes" if speaker.startswith(UNKNOWN_LABEL_PREFIX) else "no",
+                "yes" if is_unidentified(speaker) else "no",
                 _format_score(assignments.cohesion_mapping.get(cluster_id)),
                 str(assignments.embedding_counts.get(cluster_id, 0)),
                 str(assignments.outlier_counts.get(cluster_id, 0)),

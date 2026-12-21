@@ -312,3 +312,56 @@ class Test切り出し範囲の指定:
         )
 
         assert "終了時間は開始時間より後" in response.text
+
+
+class Test残りの再照合:
+    """_rematch_remaining — 声紋DBを更新したあと、残りのクラスタを照合し直す。"""
+
+    class _照合器:
+        def __init__(self, 結果):
+            self.結果 = 結果
+
+        def identify_from_audio_path(self, path):
+            return self.結果
+
+    def _対象(self, tmp_path, monkeypatch):
+        from src.web.routes import unknowns
+
+        (tmp_path / "clip_1.wav").write_bytes(WAV_BYTES)
+        monkeypatch.setattr(unknowns.jobs, "job_dir", lambda job_id: tmp_path)
+        job = {
+            "clusters": [
+                {
+                    "cluster_id": "SPEAKER_01",
+                    "unknown_label": "new_01",
+                    "clip_filename": "clip_1.wav",
+                    "resolved": False,
+                }
+            ]
+        }
+        return unknowns._LabelTarget(job_id="j", job=job, cluster={})
+
+    def test_該当する話者がいなければ未解決のまま残る(self, tmp_path, monkeypatch):
+        from src.web.routes import unknowns
+
+        対象 = self._対象(tmp_path, monkeypatch)
+        mapping = {}
+
+        unknowns._rematch_remaining(対象, self._照合器((None, 0.9, {})), mapping)
+
+        assert 対象.job["clusters"][0]["resolved"] is False
+        assert 対象.job["clusters"][0]["distance"] == 0.9
+        assert mapping == {}
+
+    def test_該当する話者がいれば解決済みになる(self, tmp_path, monkeypatch):
+        from src.web.routes import unknowns
+
+        対象 = self._対象(tmp_path, monkeypatch)
+        mapping = {}
+
+        unknowns._rematch_remaining(
+            対象, self._照合器(("花子", 0.2, {"花子": 0.2})), mapping
+        )
+
+        assert 対象.job["clusters"][0]["resolved_name"] == "花子"
+        assert mapping == {"new_01": ("花子", 0.2)}

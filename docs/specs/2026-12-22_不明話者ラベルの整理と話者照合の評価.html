@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 不明話者ラベルの整理と話者照合の評価</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>不明話者ラベルの整理と話者照合の評価</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status doing">実装中</span>（2026-12-22 承認。第27回報告書の議論で出た TODO 3件に対応）</p>
+</header>
+
+<h2>1. 目的</h2>
+<p>第27回報告書の議論で、教授から次の3つを求められた。</p>
+<ol>
+  <li><strong>全体の認識率</strong>を出す。また、Unknown を1行ずつ一番近い話者に当てはめたら認識率がどうなるかを出す</li>
+  <li><strong>誤り率を2つに分ける</strong>。「クラスタ単位で照合して間違えた（対応が必要）」と「個別に照合して間違えた（仕方がない）」</li>
+  <li><strong>音声認識の n-gram を作るとき、話者が異なる行はつながない</strong></li>
+</ol>
+<p>あわせて、Unknown のラベルを「なぜ不明になったか」が分かる付け方に改める。</p>
+
+<h2>2. いまの仕組み（報告書「山田説明」の訂正版）</h2>
+<ul>
+  <li>話者分離が作ったクラスタ（SPEAKER_00 など）ごとに、「クラスタ単位で照合してよいか」を判定する。
+    条件は<strong>区間数が5以上かつ凝集度が0.40以下</strong>。0.5秒未満の区間は数えない</li>
+  <li><strong>A. 条件を満たしたクラスタ → クラスタ単位で照合</strong>
+    <ul>
+      <li>外れ値（1.5IQR）を除いた重心を登録話者と比べ、距離0.6以下ならその名前をクラスタ全体に付ける</li>
+      <li>0.6を超えたら<strong>クラスタ丸ごと</strong> Unknown（①）</li>
+      <li>外れ値の区間は1区間ずつ照合し直し、0.6を超えたら Unknown（②）</li>
+    </ul>
+  </li>
+  <li><strong>B. 条件を満たさなかったクラスタ → 1区間ずつ照合</strong>
+    <ul>
+      <li>区間数で落ちても凝集度で落ちても処理は同じ（違うのは理由だけ）</li>
+      <li>距離0.6以下なら最寄りの話者、0.6を超えたら Unknown（③）</li>
+      <li>照合しなかった0.5秒未満の区間には、クラスタ内の多数決の名前が付く</li>
+    </ul>
+  </li>
+  <li>字幕の1行には、時刻が一番長く重なるクラスタ（区間ごとに照合した部分なら一番長く重なる区間）の結果を付ける。
+    どのクラスタとも重ならない行は番号なしの Unknown（④）</li>
+</ul>
+<p>12/15 の Spark ログ（転スラ第1話）では、②が Unknown_01・02、③が Unknown_03（SPEAKER_04）・Unknown_04（SPEAKER_06）、④が8行、①は0件だった。
+③の区間は長さの中央値が0.8秒前後、距離の中央値が0.65前後と「短くて、しきい値を少し超えただけ」で、Unknown_04 の35区間中27区間は最寄りがクラスタの多数派と同じ三上だった。</p>
+
+<h2>3. 決めたこと（2026-12-22 の質疑）</h2>
+<table>
+  <tr><th>項目</th><th>決定</th></tr>
+  <tr><td>①のラベル</td><td><code>new_NN</code>。NN は元のクラスタ番号（SPEAKER_02 → new_02）。未登録の新しい登場人物の候補として、クラスタのまま残す（1区間ずつに分けない）</td></tr>
+  <tr><td>②③のラベル</td><td><code>Unknown_NN</code>。NN は元のクラスタ番号（SPEAKER_06 → Unknown_06）。既知の話者だが照合が不安定だった区間</td></tr>
+  <tr><td>④のラベル</td><td>今のまま番号なしの <code>Unknown</code></td></tr>
+  <tr><td>Web の「不明話者に名前を付ける」画面</td><td><code>new_NN</code> だけを出す</td></tr>
+  <tr><td>正解字幕の話者欄が空の行</td><td>直前に話者が書かれた行の話者で埋める</td></tr>
+  <tr><td>効果音（話者「なし」）・♬ の行</td><td>母数から外す。「なし／沢渡・田村」のような混在行は「なし」を除いた話者で採点</td></tr>
+  <tr><td>採点の単位</td><td>正解字幕の1行</td></tr>
+  <tr><td>複数話者の行</td><td>当てた人数 ÷ 正解の人数（2人中2人 1.0／1人 0.5／0人 0）</td></tr>
+  <tr><td>最寄りの話者に当てはめた場合</td><td>2通り並べる。厳しめ＝今のまま／ゆるめ＝Unknown_NN・new_NN を最寄りの話者として採点（しきい値なし）。本体の照合は変えない</td></tr>
+  <tr><td>誤りの分け方</td><td>クラスタ単位／個別（外れ値を含む）／多数決（別枠）／重なりなし</td></tr>
+  <tr><td>n-gram で行をつなぐ条件</td><td>話者名が一致するときだけ。Unknown_04 と Unknown_06 は別人。話者欄が空どうしは今までどおりつなぐ</td></tr>
+  <tr><td>Spark での再実行</td><td>実装後に転スラ第1話を流し直して数字を出す</td></tr>
+</table>
+
+<h2>4. 変更内容</h2>
+
+<h3>4-1. 不明話者のラベル</h3>
+<p>新しい部品 <code>src/diarization/unknown_labels.py</code> に、クラスタIDからラベルを作る関数を置く。</p>
+<table>
+  <tr><th>関数</th><th>入力 → 出力</th></tr>
+  <tr><td><code>new_speaker_label(cluster_id)</code></td><td><code>"SPEAKER_02"</code> → <code>"new_02"</code></td></tr>
+  <tr><td><code>unstable_label(cluster_id)</code></td><td><code>"SPEAKER_06"</code> → <code>"Unknown_06"</code></td></tr>
+  <tr><td><code>is_unidentified(label)</code></td><td><code>new_</code>・<code>Unknown_</code>・<code>Unknown</code> なら True</td></tr>
+</table>
+<p>クラスタIDが <code>SPEAKER_数字</code> の形でなければ ValueError（値と期待する形を表示）。接頭辞は <code>config.py</code> に置く。</p>
+
+<table>
+  <tr><th>場面</th><th>今</th><th>変更後</th></tr>
+  <tr><td>① クラスタ単位で照合し、重心が0.6を超えた</td><td>Unknown_連番</td><td>new_NN</td></tr>
+  <tr><td>② 外れ値の区間が0.6を超えた</td><td>Unknown_連番（外れ値どうしで共有）</td><td>Unknown_NN</td></tr>
+  <tr><td>③ 区間ごとの照合で0.6を超えた</td><td>Unknown_連番（クラスタ内で共有）</td><td>Unknown_NN</td></tr>
+  <tr><td>④ どのクラスタとも重ならない行</td><td>Unknown</td><td>Unknown（変更なし）</td></tr>
+  <tr><td>⑤ 0.5秒以上の区間が無く、代表区間1つだけで照合して0.6を超えた</td><td>Unknown_連番</td><td>Unknown_NN（材料が少なく照合が不安定。③と同じ扱い）</td></tr>
+  <tr><td>⑥ 照合中にエラーが起きた</td><td>Unknown_連番にして処理を続ける</td><td><strong>ラベルを付けずエラーとして止める</strong>（どのクラスタ・区間で何が起きたかを含めて例外を出す）</td></tr>
+  <tr><td>⑦ 声紋DBを選ばずに実行した</td><td>Unknown_01 から順に</td><td>new_NN（全員が未登録の話者なので、Web で名前を付けられるようにする）</td></tr>
+</table>
+<ul>
+  <li>連番を払い出していた <code>SpeakerIdentifier._next_unknown_name</code>・<code>unknown_counter</code> は使わなくなるので消す。
+    <code>identify_speaker_with_distances</code> も消し、呼び出し側は <code>match_within_threshold</code>（見つからなければ名前が None）を使う</li>
+  <li>⑥のため、エラーを Unknown にすり替えている <code>_fallback_to_unknown</code>（clusters.py）と、区間ごとの照合で例外を受け止めている部分（segment_identify.py）を消す。
+    例外は呼び出し元（<code>AudioProcessor._assign_speakers</code>）まで上がり、処理が止まる</li>
+  <li>区間から埋め込みを取り出す段階（<code>_collect_cluster_embeddings</code>）も同じ考え方にする。
+    ただし<strong>無音に近く特徴が取れない区間（ノルムが0）だけは、今までどおり警告を出して飛ばす</strong>。
+    これを見分けるため、<code>_normalize_embedding</code> が出す例外を専用の <code>SilentSegmentError</code>（ValueError の子）にし、
+    それだけを受け止める。切り出しの失敗など、それ以外の例外は止める</li>
+  <li>Web の再照合（<code>src/web/routes/unknowns.py</code>）は「名前が None なら未解決」で判定する</li>
+  <li><code>unknown_cluster_ids()</code>（Web に出すクラスタ）は <code>new_</code> で始まるものだけを返す</li>
+  <li><code>speaker_matching.csv</code> の <code>is_unknown</code> は new_NN・Unknown_NN の両方で yes にする</li>
+  <li><code>unknown_segments.csv</code> は今までどおり Unknown_NN の区間を出す</li>
+</ul>
+
+<h3>4-2. ログCSVに列を足す</h3>
+<p><code>diarization_transcript.csv</code> に2列を足す。評価スクリプトはこのCSVを読む。</p>
+<table>
+  <tr><th>列</th><th>値</th></tr>
+  <tr><td><code>match_method</code></td><td>
+    <code>cluster</code>（クラスタ単位で名前を配った）／<code>representative</code>（代表区間1つで照合した⑤）／
+    <code>outlier</code>（外れ値として個別に照合）／<code>segment</code>（区間ごとに照合）／
+    <code>majority</code>（区間ごとのクラスタで、照合した区間と重ならず多数決の名前）／<code>none</code>（どのクラスタとも重ならない）</td></tr>
+  <tr><td><code>nearest</code></td><td>しきい値を無視した最寄りの登録話者。距離が無い行（多数決・重なりなし・声紋DBなし）は空</td></tr>
+</table>
+<p>最寄りとの距離は既存の <code>cosine_distance</code> 列に入っている。</p>
+
+<h3>4-3. 評価スクリプト</h3>
+<p>新しい部品 <code>src/evaluation/speaker_accuracy.py</code>。正解字幕の読み込みは既存の <code>subtitle_timing.read_truth_csv</code> を使い回す。</p>
+<pre><code>uv run python -m src.evaluation.speaker_accuracy 正解字幕.csv logs/diarization_transcript.csv [--csv 明細.csv]</code></pre>
+<p><strong>採点のしかた</strong></p>
+<ol>
+  <li>正解字幕の話者欄を、改行と「・」で区切って人の集まりにし、「なし」を除く</li>
+  <li>話者欄が空の行は、直前に話者が書かれた行の話者で埋める。本文が効果音・♬だけの行（<code>is_sound_only</code>）と、話者が「なし」だけの行は母数から外す。最初の話者が出る前の空欄行も外す</li>
+  <li>正解の1行ごとに、時刻が重なる出力行を集める。1つも無ければ「出力なし」（0点）</li>
+  <li>正解が1人なら、一番長く重なる出力行の話者で判定する。一致＝正解、不明ラベル＝Unknown、それ以外＝誤り</li>
+  <li>正解が複数人なら、重なる出力行の話者の集まりで、当てた人数 ÷ 正解の人数を得点にする。外した分は、出力に実名の間違いがあれば誤り、無ければ Unknown に数える</li>
+  <li>ゆるめの採点では、Unknown_NN・new_NN の行を <code>nearest</code> の話者に置き換えてから同じことをする（nearest が空ならそのまま）</li>
+  <li>誤りと Unknown は、判定に使った出力行の <code>match_method</code> で分ける。分類は クラスタ単位（cluster・representative）／個別（outlier・segment）／多数決（majority）／重なりなし（none）</li>
+</ol>
+<p><strong>出すもの</strong>（画面に表で出す）</p>
+<ul>
+  <li>母数（採点した正解字幕の行数）と、外した行数の内訳</li>
+  <li>厳しめ・ゆるめそれぞれの 正解／誤り／Unknown／出力なし の割合</li>
+  <li>誤り・Unknown の照合方法別の件数</li>
+  <li>誤りの内訳（正解 → 出力 の組と件数）</li>
+  <li><code>--csv</code> を付けたときは、正解1行ごとの明細（時刻・本文・正解話者・出力話者・照合方法・最寄り・得点）を書き出す</li>
+</ul>
+
+<h3>4-4. 音声認識の n-gram</h3>
+<p><code>create_ngrams</code> に、どの列を話者として見るかを渡す引数 <code>speaker_key</code> を足す。
+台本は <code>"speaker"</code>、音声認識は <code>"stt_speaker"</code> を渡す。話者名が違う行はつながない。
+今の不具合は、音声認識側の話者が <code>stt_speaker</code> という別名の列に入っているため、話者の確認が素通りしていたこと。</p>
+
+<h2>5. 仕様変更に伴って期待値が変わる既存テスト</h2>
+<p>テストを緩めるのではなく、新しい仕様に合わせて期待値を書き換える。先に書き換えて失敗を確かめてから実装する。</p>
+<ul>
+  <li><code>test_speaker_identifier.py</code>（連番の払い出し・identify_speaker_with_distances）</li>
+  <li><code>test_segment_identify.py</code>・<code>test_cluster_gate.py</code>（Unknown のラベル）</li>
+  <li><code>test_diarization_clusters.py</code>・<code>test_speaker_verification.py</code>（unknown_cluster_ids・声紋DBなし）</li>
+  <li><code>test_diarization_registry.py</code>（unknown_counter のリセット）</li>
+  <li><code>test_verification_log.py</code>（is_unknown）</li>
+  <li><code>test_diarization_transcript_log.py</code>（列が増える）</li>
+</ul>
+
+<h2>6. やらないこと</h2>
+<ul>
+  <li>しきい値0.6・凝集度0.40・区間数5の変更</li>
+  <li>教授の新しい方針（形態素の in/out 点で台本1行ごとに話者推定）。別の仕様書で扱う</li>
+  <li>手元の過去の対応表・字幕の Unknown ラベルの書き換え</li>
+</ul>
+
+<h2>7. ToDo</h2>
+<div class="phase"><h3>フェーズ1: 不明話者のラベル</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（unknown_labels の正常・不正なクラスタID／①②③⑤⑦のラベル／⑥で例外が上がる／無音の区間だけは飛ばし、それ以外の抽出失敗は止まる／Web に出るのは new_NN だけ／再照合の判定／is_unknown）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td><code>unknown_labels.py</code> を実装し、照合・Web・ログに組み込む。不要になった連番処理を消す</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ2: ログCSVの列</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>3</td><td>失敗するテストを書く（6種類の match_method／nearest が空になる場合）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td><code>match_method</code>・<code>nearest</code> 列を実装する</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ3: 評価スクリプト</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>5</td><td>失敗するテストを書く（空欄の埋め方／効果音の除外／1人・2人の得点／出力なし／ゆるめの置き換え／方法別の分類／列が無いCSV）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td><code>speaker_accuracy.py</code> を実装する</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ4: n-gram</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>7</td><td>失敗するテストを書く（話者が違う音声認識の行はつながない／同じならつなぐ／空どうしはつなぐ）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>8</td><td><code>create_ngrams</code> に <code>speaker_key</code> を足し、<code>matching.py</code> から渡す</td><td><span class="status done">完了</span></td></tr></table></div>
+<div class="phase"><h3>フェーズ5: 仕上げと測定</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>9</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>10</td><td>README を更新する（ラベルの意味・評価コマンド・ログの列）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>11</td><td>Spark で転スラ第1話を流し直し、評価スクリプトで数字を出して、この仕様書に記録する</td><td><span class="status todo">未着手</span></td></tr></table></div>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

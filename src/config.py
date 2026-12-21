@@ -141,8 +141,31 @@ SUBTITLE_BORROW_RATIO = 0.5
 #: これ未満しか無いクラスタは、その中の最長区間を使う。
 MIN_REPRESENTATIVE_SEC = 1.0
 
-#: 未登録話者に付ける仮ラベルの接頭辞。
+#: 照合が不安定だった区間（既知の話者だが短くて決めきれない）に付けるラベルの接頭辞。
+#: 後ろに元のクラスタ番号が付く（SPEAKER_06 → Unknown_06）。
 UNKNOWN_LABEL_PREFIX = "Unknown_"
+
+#: まとまっているのに誰とも遠いクラスタ（未登録の新しい話者の候補）の接頭辞。
+#: 後ろに元のクラスタ番号が付く（SPEAKER_02 → new_02）。
+NEW_SPEAKER_LABEL_PREFIX = "new_"
+
+#: 話者分離のどのクラスタとも重ならない行に付けるラベル（比べる声が無い）。
+NO_CLUSTER_LABEL = "Unknown"
+
+#: 字幕の行の話者名がどの照合で決まったか。
+#: diarization_transcript.csv の match_method 列に入る。
+#: クラスタ単位で名前を配った
+MATCH_METHOD_CLUSTER = "cluster"
+#: 0.5秒以上の区間が無く、代表区間1つだけで照合したクラスタの名前を配った
+MATCH_METHOD_REPRESENTATIVE = "representative"
+#: クラスタ単位で照合したクラスタの外れ値として、区間を個別に照合した
+MATCH_METHOD_OUTLIER = "outlier"
+#: クラスタ全体を区間ごとに照合した
+MATCH_METHOD_SEGMENT = "segment"
+#: 区間ごとに照合したクラスタで、照合した区間と重ならず多数決の名前を配った
+MATCH_METHOD_MAJORITY = "majority"
+#: どのクラスタとも重ならない
+MATCH_METHOD_NONE = "none"
 
 # ===================================================================
 # 文字起こし

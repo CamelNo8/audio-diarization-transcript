@@ -56,6 +56,16 @@ class Test照合結果のCSV:
         assert rows[0]["matched_label"] == "Unknown_01"
         assert rows[0]["is_unknown"] == "yes"
 
+    def test_新規話者のクラスタも不明として記録される(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(LOGS_DIR_ENV, str(tmp_path))
+        assignments = ClusterAssignments()
+        assignments.set_speaker("SPEAKER_02", "new_02", 0.72, {"三上": 0.72})
+
+        verification_log.write_logs(assignments)
+
+        rows = read_dict_rows(tmp_path / SPEAKER_MATCHING_LOG_NAME)
+        assert rows[0]["is_unknown"] == "yes"
+
 
 class Test全話者の距離のCSV:
     def test_登録話者が列になる(self, monkeypatch, tmp_path):
@@ -167,7 +177,6 @@ class Test凝集度とUnknown区間の記録:
         rows = _matching_rows(assignments)
 
         assert rows[1][-4:] == ["", "0", "0", "no"]
-
 
     def test_外れ値だけ個別照合したクラスタは区間ごと扱いにしない(self):
         from src.diarization.clusters import ClusterAssignments

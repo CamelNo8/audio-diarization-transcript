@@ -46,12 +46,17 @@ class Test話者メタ情報の記録:
         assert 割り当て.distance_mapping["SPEAKER_00"] is None
         assert 割り当て.candidate_distance_mapping["SPEAKER_00"] is None
 
-    def test_Unknownのクラスタだけが記録順に取り出される(self, 割り当て):
-        割り当て.set_speaker("SPEAKER_02", "Unknown_02", None, None)
+    def test_新規話者のクラスタだけが記録順に取り出される(self, 割り当て):
+        割り当て.set_speaker("SPEAKER_02", "new_02", None, None)
         割り当て.set_speaker("SPEAKER_00", "太郎", 0.1, None)
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
 
         assert 割り当て.unknown_cluster_ids() == ["SPEAKER_02", "SPEAKER_01"]
+
+    def test_照合が不安定なUnknownのクラスタは取り出されない(self, 割り当て):
+        割り当て.set_speaker("SPEAKER_03", "Unknown_03", None, None)
+
+        assert 割り当て.unknown_cluster_ids() == []
 
 
 class Test代表区間の選択:
@@ -90,11 +95,11 @@ class Test未知クラスタの永続化:
         monkeypatch.setattr("src.diarization.clusters.extract_audio", _fake)
         return 呼び出し
 
-    def test_Unknownのクラスタだけが書き出される(
+    def test_新規話者のクラスタだけが書き出される(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
         割り当て.set_speaker("SPEAKER_00", "太郎", 0.1, {"太郎": 0.1})
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", 0.9, {"太郎": 0.9})
+        割り当て.set_speaker("SPEAKER_01", "new_01", 0.9, {"太郎": 0.9})
         割り当て.segments = {
             "SPEAKER_00": Segment(0.0, 2.0),
             "SPEAKER_01": Segment(3.0, 5.5),
@@ -104,12 +109,12 @@ class Test未知クラスタの永続化:
 
         assert len(結果) == 1
         assert 結果[0]["cluster_id"] == "SPEAKER_01"
-        assert 結果[0]["unknown_label"] == "Unknown_01"
+        assert 結果[0]["unknown_label"] == "new_01"
 
     def test_メタ情報に距離と代表区間が入る(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", 0.9, {"太郎": 0.9})
+        割り当て.set_speaker("SPEAKER_01", "new_01", 0.9, {"太郎": 0.9})
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
 
         項目 = clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c")[0]
@@ -123,7 +128,7 @@ class Test未知クラスタの永続化:
     def test_代表音声が出力ディレクトリに書き出される(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
         出力先 = tmp_path / "clusters"
 
@@ -136,7 +141,7 @@ class Test未知クラスタの永続化:
     def test_代表区間が無いクラスタは飛ばされる(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
 
         assert (
             clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c") == []
@@ -149,7 +154,7 @@ class Test未知クラスタの永続化:
             raise subprocess.CalledProcessError(1, "ffmpeg", stderr="失敗")
 
         monkeypatch.setattr("src.diarization.clusters.extract_audio", _fail)
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
 
         assert (
@@ -157,7 +162,7 @@ class Test未知クラスタの永続化:
         )
 
     def test_一時WAVが無ければ空リストを返す(self, 割り当て, tmp_path):
-        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
 
         assert clusters.persist_unknown_clusters(割り当て, None, tmp_path / "c") == []
 

@@ -14,6 +14,7 @@ from pyannote.core import Segment
 
 from src.common.logging import get_logger
 from src.common.timecode import format_time
+from src.config import MATCH_METHOD_NONE, NO_CLUSTER_LABEL
 from src.diarization.clusters import ClusterAssignments, dominant_cluster
 from src.diarization.transcript_log import LOG_HEADER
 from src.whisper_backends.hallucination import HallucinationFilter
@@ -22,9 +23,6 @@ logger = get_logger(__name__)
 
 #: 文字起こし CSV の列。順序も含めて後段（Web UI・字幕生成）が依存する。
 CSV_HEADER = ["start", "end", "speaker", "text", "cosine_distance"]
-
-#: どのクラスタとも重ならなかったセグメントに付ける話者名。
-_NO_CLUSTER_SPEAKER = "Unknown"
 
 
 def build_rows(
@@ -52,9 +50,9 @@ def build_rows(
         built = _build_row(diarization, seg, assignments, hallucination)
         if built is None:
             continue
-        row, cluster_id = built
+        row, log_row = built
         rows.append(row)
-        log_rows.append([row[0], row[1], cluster_id or "", row[2], row[3], row[4]])
+        log_rows.append(log_row)
     return rows, log_rows
 
 
@@ -92,12 +90,12 @@ def _build_row(
     seg: Dict,
     assignments: ClusterAssignments,
     hallucination: HallucinationFilter,
-) -> Optional[Tuple[List[str], Optional[str]]]:
-    """1つのセグメントを CSV の1行にする。
+) -> Optional[Tuple[List[str], List[str]]]:
+    """1つのセグメントを CSV の1行とログCSVの1行にする。
 
     Returns:
-        ``(CSV の1行, クラスタID)``。本文が空、または幻聴とみなした場合は
-        ``None``。クラスタIDは重なるクラスタが無ければ ``None``。
+        ``(CSV の1行, ログCSVの1行)``。本文が空、または幻聴とみなした場合は
+        ``None``。ログCSVの列は :data:`~src.diarization.transcript_log.LOG_HEADER`。
     """
     text = seg["text"].strip()
     if not text:
@@ -122,7 +120,22 @@ def _build_row(
     _log_row(
         start_str, end_str, cluster_id or "", speaker, text, distance_str, candidates
     )
-    return [start_str, end_str, speaker, text, distance_str], cluster_id
+    if cluster_id is None:
+        method = MATCH_METHOD_NONE
+    else:
+        method = assignments.match_method_at(cluster_id, seg["start"], seg["end"])
+    nearest = min(candidates, key=candidates.get) if candidates else ""
+    log_row = [
+        start_str,
+        end_str,
+        cluster_id or "",
+        speaker,
+        text,
+        distance_str,
+        method,
+        nearest,
+    ]
+    return [start_str, end_str, speaker, text, distance_str], log_row
 
 
 def _resolve_speaker(
@@ -138,10 +151,10 @@ def _resolve_speaker(
 
     Returns:
         (話者名, 距離, 全候補距離) の組。クラスタが無い場合は
-        :data:`_NO_CLUSTER_SPEAKER` と ``None`` を返す。
+        :data:`~src.config.NO_CLUSTER_LABEL` と ``None`` を返す。
     """
     if cluster_id is None:
-        return _NO_CLUSTER_SPEAKER, None, None
+        return NO_CLUSTER_LABEL, None, None
     return assignments.speaker_at(cluster_id, start, end)
 
 

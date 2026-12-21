@@ -42,6 +42,14 @@ logger = get_logger(__name__)
 _EMBEDDING_CACHE_SCHEMA = "v1"
 
 
+class SilentSegmentError(ValueError):
+    """音声が無音に近く、声の特徴（埋め込み）を取り出せない。
+
+    話者分離の区間には無音に近いものが混ざることがあり、その区間は照合の材料から
+    外して続ける。ほかの失敗と見分けて、これだけを受け止めるために分けている。
+    """
+
+
 class SpeakerIdentifier:
     """登録話者の管理、特徴量抽出、照合を行うクラス。"""
 
@@ -65,7 +73,6 @@ class SpeakerIdentifier:
         # 装置は指定しない。モデルが置かれた装置（話者分離と同じ GPU 等）で計算される
         self.inference = Inference(model, window="whole")
         self.registry_embeddings: Dict[str, np.ndarray] = {}
-        self.unknown_counter = 1
         self._cache = cache if cache is not None else get_default_cache()
 
     @property
@@ -162,8 +169,11 @@ class SpeakerIdentifier:
 
     def identify_from_audio_path(
         self, audio_path: Path
-    ) -> Tuple[str, Optional[float], Optional[Dict[str, float]]]:
+    ) -> Tuple[Optional[str], Optional[float], Optional[Dict[str, float]]]:
         """音声ファイルのパスから直接話者を照合する（Web の事後ラベル付け向け）。
+
+        Returns:
+            :meth:`match_within_threshold` と同じ。該当者がいなければ名前は ``None``。
 
         Raises:
             FileNotFoundError: 音声ファイルが存在しない場合。
@@ -172,13 +182,13 @@ class SpeakerIdentifier:
             raise FileNotFoundError(f"音声ファイルが見つかりません: {audio_path}")
         embedding = self.inference(str(audio_path))
         normalized = self._normalize_embedding(embedding)
-        return self.identify_speaker_with_distances(normalized)
+        return self.match_within_threshold(normalized)
 
     def _normalize_embedding(self, embedding) -> np.ndarray:
         """埋め込みベクトルを L2 ノルムで正規化し ``(1, D)`` 形に整える。
 
         Raises:
-            ValueError: ノルムが 0 の場合（無音・極端に短い音声）。
+            SilentSegmentError: ノルムが 0 の場合（無音・極端に短い音声）。
         """
         if isinstance(embedding, torch.Tensor):
             embedding = embedding.detach().cpu().numpy()
@@ -186,31 +196,20 @@ class SpeakerIdentifier:
         embedding_array = np.asarray(embedding, dtype=np.float32).reshape(1, -1)
         norm = np.linalg.norm(embedding_array, axis=1, keepdims=True)
         if np.any(norm == 0):
-            raise ValueError(
+            raise SilentSegmentError(
                 "埋め込みベクトルのノルムが 0 です。"
                 "音声が短すぎるか無音の可能性があります。"
             )
 
         return embedding_array / norm
 
-    def _next_unknown_name(self) -> str:
-        """未登録話者へ払い出す ``Unknown_NN`` を返す（呼ぶたびに採番が進む）。"""
-        name = f"Unknown_{self.unknown_counter:02d}"
-        self.unknown_counter += 1
-        return name
-
-    def identify_speaker(self, embedding: np.ndarray) -> Tuple[str, Optional[float]]:
-        """推定話者名とコサイン距離を返す。"""
-        name, best_dist, _ = self.identify_speaker_with_distances(embedding)
-        return name, best_dist
-
     def match_within_threshold(
         self, embedding: np.ndarray
     ) -> Tuple[Optional[str], Optional[float], Optional[Dict[str, float]]]:
-        """閾値以内で最も近い登録話者を返す。``Unknown_NN`` の採番はしない。
+        """閾値以内で最も近い登録話者を返す。
 
-        区間ごとに照合するとき、不明な区間すべてに1つのラベルを共有させたい。
-        採番までしてしまうと区間の数だけ番号が増えるので、判定だけを切り出している。
+        不明なときのラベル（``new_NN`` / ``Unknown_NN``）は、なぜ不明になったかで
+        変わるので、ここでは付けない（:mod:`src.diarization.unknown_labels`）。
 
         Args:
             embedding: 照合したい区間の埋め込み（長さ1に揃えたもの）。
@@ -232,16 +231,3 @@ class SpeakerIdentifier:
         if best_dist <= self.threshold:
             return best_name, best_dist, distances
         return None, best_dist, distances
-
-    def identify_speaker_with_distances(
-        self, embedding: np.ndarray
-    ) -> Tuple[str, Optional[float], Optional[Dict[str, float]]]:
-        """推定話者名・最短距離・全登録話者との距離を返す。
-
-        最短距離が閾値以下なら登録話者、超えていれば ``Unknown_NN`` とする。
-        登録話者がいない場合は ``(Unknown_NN, None, None)``。
-        """
-        name, best_dist, distances = self.match_within_threshold(embedding)
-        if name is None:
-            return self._next_unknown_name(), best_dist, distances
-        return name, best_dist, distances

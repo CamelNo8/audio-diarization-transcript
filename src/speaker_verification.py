@@ -84,7 +84,7 @@ def verify_segments(
     """
     assignments = assignments if assignments is not None else ClusterAssignments()
     if identifier is None:
-        clusters.label_all_as_unknown(diarization, assignments)
+        clusters.label_all_as_new_speakers(diarization, assignments)
         return assignments
 
     clusters.identify_clusters(diarization, identifier, wav_path, assignments)

@@ -301,5 +301,7 @@ class Test分離ラベル付き文字起こしのログ:
             "speaker",
             "text",
             "cosine_distance",
+            "match_method",
+            "nearest",
         ]
         assert 行[1][4] == "こんにちは"

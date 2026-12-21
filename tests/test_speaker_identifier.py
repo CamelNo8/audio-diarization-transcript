@@ -14,7 +14,7 @@ import pytest
 import torch
 
 from src.diarization import speaker_identifier
-from src.diarization.speaker_identifier import SpeakerIdentifier
+from src.diarization.speaker_identifier import SilentSegmentError, SpeakerIdentifier
 
 
 class _擬似キャッシュ:
@@ -87,34 +87,21 @@ class Test埋め込みの正規化:
     def test_float32に変換される(self, 識別器):
         assert 識別器._normalize_embedding(np.array([1.0, 1.0])).dtype == np.float32
 
-    def test_ノルムが0のベクトルはValueErrorになる(self, 識別器):
-        with pytest.raises(ValueError, match="ノルムが 0"):
+    def test_ノルムが0のベクトルは無音のエラーになる(self, 識別器):
+        with pytest.raises(SilentSegmentError, match="ノルムが 0"):
             識別器._normalize_embedding(np.zeros(4))
 
-
-class TestUnknown名の採番:
-    """_next_unknown_name — 未登録話者に 01 から連番を振る。"""
-
-    def test_呼ぶたびに連番が進む(self, 識別器):
-        名前 = [識別器._next_unknown_name() for _ in range(3)]
-
-        assert 名前 == ["Unknown_01", "Unknown_02", "Unknown_03"]
-
-    def test_10件目以降も2桁で0埋めされる(self, 識別器):
-        識別器.unknown_counter = 10
-
-        assert 識別器._next_unknown_name() == "Unknown_10"
+    def test_無音のエラーはValueErrorの仲間として扱える(self):
+        assert issubclass(SilentSegmentError, ValueError)
 
 
 class Test話者の照合:
-    """identify_speaker_with_distances — 最近傍と閾値で判定する。"""
+    """match_within_threshold — 最近傍と閾値で判定する。不明なら名前は None。"""
 
-    def test_登録話者がいなければUnknownと距離なしを返す(self, 識別器):
-        name, distance, candidates = 識別器.identify_speaker_with_distances(
-            _単位ベクトル(1.0, 0.0)
-        )
+    def test_登録話者がいなければすべてNoneを返す(self, 識別器):
+        結果 = 識別器.match_within_threshold(_単位ベクトル(1.0, 0.0))
 
-        assert (name, distance, candidates) == ("Unknown_01", None, None)
+        assert 結果 == (None, None, None)
 
     def test_最も距離が近い登録話者が選ばれる(self, 識別器):
         識別器.registry_embeddings = {
@@ -122,7 +109,7 @@ class Test話者の照合:
             "花子": _単位ベクトル(0.0, 1.0),
         }
 
-        name, distance, candidates = 識別器.identify_speaker_with_distances(
+        name, distance, candidates = 識別器.match_within_threshold(
             _単位ベクトル(1.0, 0.0)
         )
 
@@ -136,32 +123,48 @@ class Test話者の照合:
         識別器.threshold = 1.0
         識別器.registry_embeddings = {"太郎": _単位ベクトル(1.0, 0.0)}
 
-        name, distance, _ = 識別器.identify_speaker_with_distances(
-            _単位ベクトル(0.0, 1.0)
-        )
+        name, distance, _ = 識別器.match_within_threshold(_単位ベクトル(0.0, 1.0))
 
         assert name == "太郎"
         assert distance == pytest.approx(1.0, abs=1e-6)
 
-    def test_距離が閾値を超えるとUnknownになるが距離は返る(self, 識別器):
+    def test_距離が閾値を超えると名前はNoneだが距離は返る(self, 識別器):
         識別器.threshold = 0.99
         識別器.registry_embeddings = {"太郎": _単位ベクトル(1.0, 0.0)}
 
-        name, distance, candidates = 識別器.identify_speaker_with_distances(
+        name, distance, candidates = 識別器.match_within_threshold(
             _単位ベクトル(0.0, 1.0)
         )
 
-        assert name == "Unknown_01"
+        assert name is None
         assert distance == pytest.approx(1.0, abs=1e-6)
         assert candidates == {"太郎": pytest.approx(1.0, abs=1e-6)}
 
-    def test_identify_speakerは名前と距離だけを返す(self, 識別器):
+
+class Test音声ファイルからの照合:
+    """identify_from_audio_path — Web の再照合で使う。"""
+
+    def test_閾値を超えると名前はNoneになる(self, 識別器, tmp_path):
+        音声 = tmp_path / "clip.wav"
+        音声.write_bytes(b"dummy")
+        識別器.threshold = 0.5
         識別器.registry_embeddings = {"太郎": _単位ベクトル(1.0, 0.0)}
+        識別器.inference = lambda path: np.array([0.0, 1.0])
 
-        結果 = 識別器.identify_speaker(_単位ベクトル(1.0, 0.0))
+        name, distance, _ = 識別器.identify_from_audio_path(音声)
 
-        assert len(結果) == 2
-        assert 結果[0] == "太郎"
+        assert name is None
+        assert distance == pytest.approx(1.0, abs=1e-6)
+
+    def test_閾値以内なら登録話者の名前になる(self, 識別器, tmp_path):
+        音声 = tmp_path / "clip.wav"
+        音声.write_bytes(b"dummy")
+        識別器.registry_embeddings = {"太郎": _単位ベクトル(1.0, 0.0)}
+        識別器.inference = lambda path: np.array([1.0, 0.0])
+
+        name, _, _ = 識別器.identify_from_audio_path(音声)
+
+        assert name == "太郎"
 
 
 class Test話者の登録:

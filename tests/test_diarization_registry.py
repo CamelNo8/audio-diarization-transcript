@@ -31,7 +31,6 @@ class _偽識別器:
         self.model = model
         self.threshold = threshold
         self.registry_embeddings = {}
-        self.unknown_counter = 1
 
 
 def _パイプラインを差し替える(monkeypatch, *, 初回失敗=False, 二回目も失敗=False):
@@ -144,10 +143,8 @@ class Test識別器のキャッシュ:
 
         最初 = registry.get_cached_speaker_identifier(DIARIZATION_MODEL, "t", 0.5)
         最初.registry_embeddings["アイ"] = object()
-        最初.unknown_counter = 7
         二回目 = registry.get_cached_speaker_identifier(DIARIZATION_MODEL, "t", 0.3)
 
         assert 二回目 is 最初
         assert 二回目.registry_embeddings == {}
-        assert 二回目.unknown_counter == 1
         assert 二回目.threshold == 0.3
