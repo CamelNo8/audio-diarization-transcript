@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 書き起こし入力の未使用音声認識を対応表に残す</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-50: #e8f1fe;
+    --gray-50: #f2f2f2; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --yellow-900: #927200;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>書き起こし入力の未使用音声認識を対応表に残す</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status done">完了</span>（同日承認・実装）</p>
+</header>
+
+<div class="banner">
+  <h3>依頼（原文）</h3>
+  <p>「unmatched_sttは対応表にid順のまま出して。ただ、subtitleにはしないことは変えないで。」</p>
+</div>
+
+<h2>1. いまの動き</h2>
+<p>Step 2（マッチング）で、台本のどの行にも対応しなかった音声認識の文を <code>Unmatched_STT</code> と呼びます。
+いまは入力の種類で扱いが分かれています（<code>src/subtitle/report.py</code> の <code>export_results_to_csv</code>）。</p>
+<table>
+  <tr><th>入力</th><th>対応表</th><th>字幕</th></tr>
+  <tr><td>台本 CSV（<code>.csv</code>）</td><td>出す（時刻順＝id順）</td><td>する（アドリブ扱い。<code>subtitle_text</code> に音声認識文）</td></tr>
+  <tr><td>手動書き起こし（<code>.txt</code>）</td><td><strong>出さない</strong>（落とす）</td><td>しない</td></tr>
+</table>
+<p>手動書き起こしで落とした行は、対応表を見ても「どの音声が使われなかったか」が分かりません。</p>
+
+<h2>2. 変えること（確認済みの決定）</h2>
+<table>
+  <tr><th>項目</th><th>決定</th></tr>
+  <tr><td>対象</td><td><strong>手動書き起こし（<code>.txt</code>）入力だけ</strong>変える。台本 CSV 入力は今のまま（対応表に出して字幕にもする）。</td></tr>
+  <tr><td>対応表への出し方</td><td><code>Unmatched_STT</code> の行として、音声認識の id 順の位置（台本 CSV 入力と同じ位置）に出す。<code>stt_text</code>・<code>stt_speaker</code>・時刻は入れる。</td></tr>
+  <tr><td>字幕にしない方法</td><td><code>subtitle_text</code> を<strong>空欄</strong>にする（<code>speaker</code> も空欄）。字幕化（<code>src/subtitle_gen.py</code>）では、<code>Unmatched_STT</code> で <code>subtitle_text</code> が空の行を<strong>警告を出さずに</strong>読み飛ばす。人が <code>subtitle_text</code> を書き足せば、その行は字幕になる。</td></tr>
+  <tr><td>未使用台本行の時刻</td><td>字幕にしない <code>Unmatched_STT</code> 行は時刻の補完（前後の空きを等分・直前から借りる）で<strong>無視する</strong>。未使用台本行の時刻も、できあがる字幕も今と全く同じになる。</td></tr>
+  <tr><td>同じすき間での並び</td><td><strong>音声認識の行が先</strong>、その後に未使用の台本行（今の台本 CSV 入力と同じ）。</td></tr>
+</table>
+
+<h3>「id順」について</h3>
+<p>音声認識の id は SRT の並び順に振っていて（<code>src/subtitle/loader.py</code>）、Step 1 の SRT は時刻順です。
+なので今の「開始時刻で並べる」がそのまま id 順になります。並べ方の処理は変えません。</p>
+
+<h3>名前はそのまま</h3>
+<p>引数 <code>keep_unmatched_stt</code> と CLI の <code>--drop-unmatched-stt</code> は名前を変えず、意味の説明だけ
+「対応表から落とす」→「<strong>字幕から</strong>落とす（対応表には残す）」に直します。
+名前を変えると Web・CLI・テストまで手が広がるため（YAGNI）。</p>
+
+<h2>3. 例</h2>
+<p>手動書き起こし入力で、音声認識 id 1「ううん」がどの台本にも対応しなかった場合：</p>
+<pre><code>type,             stt_start_id, stt_text, start_time,   end_time,     speaker, subtitle_text
+Matched,          0,            おはよう, 00:00:01,000, 00:00:02,000, 太郎,    おはよう
+Unmatched_STT,    1,            ううん,   00:00:02,000, 00:00:03,000, ,        （空欄）
+Unmatched_Script, ,             ,         00:00:02,000, 00:00:05,000, 花子,    声にならない台詞
+Matched,          2,            いい天気, 00:00:05,000, 00:00:06,000, 太郎,    いい天気だね</code></pre>
+<p>未使用台本行「声にならない台詞」の時刻は、<code>Unmatched_STT</code> 行を無視して 2〜5 秒（今と同じ）。字幕は3件で、今と同じ。</p>
+
+<h2>4. 変更するファイル</h2>
+<table>
+  <tr><th>ファイル</th><th>変更</th></tr>
+  <tr><td><code>src/subtitle/report.py</code></td><td>落とす指定でも <code>Unmatched_STT</code> 行を作り、<code>subtitle_text</code>・<code>speaker</code> を空にする。時刻の補完は字幕にしない行を除いた並びで行う。<code>Unmatched_STT</code> の type 名を公開定数にする。</td></tr>
+  <tr><td><code>src/subtitle_gen.py</code></td><td><code>Unmatched_STT</code> で本文が空の行を、警告なしで読み飛ばす。</td></tr>
+  <tr><td><code>src/matching.py</code> / <code>src/web/routes/matching.py</code></td><td>docstring とヘルプ文の意味の説明だけ直す。</td></tr>
+  <tr><td><code>README.md</code></td><td>「マッチしなかった音声認識文の扱い」の表と CLI の説明を直す。</td></tr>
+  <tr><td><code>tests/test_subtitle_export.py</code></td><td>テストを追加。今の「落とす指定なら <code>Unmatched_STT</code> が入らない」テストは<strong>仕様変更</strong>により期待が逆になるので、新しい仕様のテストに置き換える（緩めるのではなく、依頼どおりの仕様に書き直す）。</td></tr>
+</table>
+
+<h2>5. テスト（TDD）</h2>
+<ul>
+  <li>正常系: 落とす指定でも <code>Unmatched_STT</code> 行が対応表に出る／その行の <code>subtitle_text</code> と <code>speaker</code> は空／<code>stt_text</code>・時刻は入る</li>
+  <li>正常系: 落とす指定の <code>Unmatched_STT</code> 行は id 順の位置（前後のマッチ行の間、未使用台本行より前）に並ぶ</li>
+  <li>正常系: 未使用台本行の時刻は、<code>Unmatched_STT</code> 行を無視した今と同じ値になる（直前から借りる場合も含む）</li>
+  <li>正常系: 字幕化で本文が空の <code>Unmatched_STT</code> 行は字幕にならず、警告も出ない</li>
+  <li>境界値: マッチが0件で落とす指定でも、全部の音声認識行が出る（字幕は台本行だけ）</li>
+  <li>境界値: 人が <code>subtitle_text</code> を書き足した <code>Unmatched_STT</code> 行は字幕になる</li>
+  <li>回帰: 台本 CSV 入力（残す指定）の対応表は今と同じ（既存テストで確認）</li>
+  <li>回帰: 本文が空の <code>Matched</code> 行などは、今どおり警告して読み飛ばす</li>
+</ul>
+
+<h2>6. ToDo</h2>
+<div class="phase"><h3>実装</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>対応表のテストを書き、失敗を確認する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td><code>report.py</code> を実装する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>3</td><td>字幕化のテストを書き、失敗を確認する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td><code>subtitle_gen.py</code> を実装する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>5</td><td>docstring・ヘルプ文・README を直す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr></table></div>
+
+<h2>7. 結果</h2>
+<ul>
+  <li><code>APP_API_KEY= uv run pytest -q</code>: 901 passed</li>
+  <li><code>uv run ruff check src tests</code>: All checks passed</li>
+  <li>実データ（Web UI・Spark）での確認はしていない</li>
+</ul>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>
