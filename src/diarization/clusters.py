@@ -35,13 +35,12 @@ from src.config import (
     MATCH_METHOD_SEGMENT,
     MIN_EMBEDDING_SEGMENT_SEC,
     MIN_REPRESENTATIVE_SEC,
-    NEW_SPEAKER_LABEL_PREFIX,
 )
 from src.diarization.cluster_cohesion import cohesion, is_cluster_reliable
 from src.diarization.representative import split_by_outlier
 from src.diarization.segment_identify import SegmentAssignment, identify_each_segment
 from src.diarization.speaker_identifier import SilentSegmentError
-from src.diarization.unknown_labels import new_speaker_label, unstable_label
+from src.diarization.unknown_labels import unknown_speaker_label
 
 logger = get_logger(__name__)
 
@@ -50,7 +49,7 @@ logger = get_logger(__name__)
 class ClusterAssignments:
     """クラスタIDごとの照合結果と、照合に使った材料をまとめて持つ。"""
 
-    #: クラスタID → 話者名（実名・``new_NN``・``Unknown_NN`` のいずれか）
+    #: クラスタID → 話者名（実名・``Unknown_NN`` のいずれか）
     speaker_mapping: Dict[str, str] = field(default_factory=dict)
     #: クラスタID → 最近傍の登録話者とのコサイン距離
     distance_mapping: Dict[str, Optional[float]] = field(default_factory=dict)
@@ -151,16 +150,58 @@ class ClusterAssignments:
         return MATCH_METHOD_CLUSTER
 
     def unknown_cluster_ids(self) -> List[str]:
-        """新しい話者の候補（``new_NN``）のクラスタIDを、記録した順で返す。
+        """``Unknown_NN`` を含むクラスタのIDを、記録した順で返す。
 
-        Web で名前を付けて声紋DBへ登録する対象。``Unknown_NN`` は既知の話者の
-        短い区間なので、登録すると声紋DBを汚すおそれがあり、対象にしない。
+        Web で名前を付けて声紋DBへ登録する対象。クラスタ丸ごと ``Unknown_NN`` の
+        ものと、区間ごとに照合して一部の区間が ``Unknown_NN`` になったものの両方。
         """
-        return [
-            cid
-            for cid, name in self.speaker_mapping.items()
-            if name.startswith(NEW_SPEAKER_LABEL_PREFIX)
+        return [cid for cid in self.speaker_mapping if self._has_unknown(cid)]
+
+    def _has_unknown(self, cluster_id: str) -> bool:
+        """クラスタのどこかに ``Unknown_NN`` が付いているかを返す。"""
+        label = unknown_speaker_label(cluster_id)
+        if self.speaker_mapping.get(cluster_id) == label:
+            return True
+        return any(
+            a.speaker == label for a in self.segment_assignments.get(cluster_id, [])
+        )
+
+    def unknown_segment(
+        self, cluster_id: str
+    ) -> Optional[Tuple[Segment, Optional[float], Optional[Dict[str, float]]]]:
+        """Web で試聴・登録に使う ``Unknown_NN`` の区間と、その照合距離を返す。
+
+        区間ごとに照合したクラスタでは、``Unknown_NN`` になった区間のうち最長を
+        使う。クラスタ全体の最長区間だと、既知の人の声のことがあるため。
+        クラスタ丸ごと ``Unknown_NN`` のときは、クラスタの代表区間を使う。
+
+        Returns:
+            ``(区間, 距離, 全登録話者との距離)``。``Unknown_NN`` が無い、または
+            代表区間が記録されていなければ ``None``。
+        """
+        label = unknown_speaker_label(cluster_id)
+        unknowns = [
+            a
+            for a in self.segment_assignments.get(cluster_id, [])
+            if a.speaker == label
         ]
+        if unknowns:
+            longest = max(unknowns, key=lambda a: a.duration)
+            return (
+                Segment(longest.start, longest.end),
+                longest.distance,
+                longest.candidate_distances,
+            )
+        if self.speaker_mapping.get(cluster_id) != label:
+            return None
+        segment = self.segments.get(cluster_id)
+        if segment is None:
+            return None
+        return (
+            segment,
+            self.distance_mapping.get(cluster_id),
+            self.candidate_distance_mapping.get(cluster_id),
+        )
 
 
 def pick_representative_segment(timeline) -> Segment:
@@ -184,8 +225,8 @@ def collect_representative_segments(
         )
 
 
-def label_all_as_new_speakers(diarization, assignments: ClusterAssignments) -> None:
-    """識別器が無い場合に、全クラスタを新しい話者の候補 ``new_NN`` として記録する。
+def label_all_as_unknown(diarization, assignments: ClusterAssignments) -> None:
+    """識別器が無い場合に、全クラスタを未知の話者 ``Unknown_NN`` として記録する。
 
     声紋DBが無ければ全員が未登録の話者なので、Web で名前を付けられるようにする。
     """
@@ -193,7 +234,9 @@ def label_all_as_new_speakers(diarization, assignments: ClusterAssignments) -> N
         assignments.segments[cluster_id] = pick_representative_segment(
             diarization.label_timeline(cluster_id)
         )
-        assignments.set_speaker(cluster_id, new_speaker_label(cluster_id), None, None)
+        assignments.set_speaker(
+            cluster_id, unknown_speaker_label(cluster_id), None, None
+        )
 
 
 def identify_clusters(
@@ -242,7 +285,7 @@ def identify_clusters(
                 embeddings,
                 identifier,
                 assignments,
-                cohesion_value,
+                _gate_failure_reason(len(embeddings), cohesion_value),
             )
 
 
@@ -297,8 +340,8 @@ def _identify_whole_cluster(
 ) -> None:
     """代表値（外れ値を除いた重心）でクラスタ単位に照合する。
 
-    重心がどの登録話者からも遠ければ ``new_NN``（新しい話者の候補）にする。
-    声がまとまっているのに誰とも似ていない、つまり未登録の1人である可能性が高い。
+    重心がどの登録話者からも遠ければ、クラスタをバラして区間ごとに照合する。
+    近い区間はその名前、遠い区間は ``Unknown_NN``（未知の話者）になる。
 
     1.5IQR で外れ値とみなした区間には、このクラスタの名前を配らない。
     汚染を疑って重心から外した区間なので、区間ごとに照合し直す。
@@ -311,11 +354,22 @@ def _identify_whole_cluster(
     matched, distance, candidates = identifier.match_within_threshold(
         representative.reshape(1, -1)
     )
-    name = matched if matched is not None else new_speaker_label(cluster_id)
-    assignments.set_speaker(cluster_id, name, distance, candidates)
+    if matched is None:
+        遠さ = f"（距離 {distance:.3f}）" if distance is not None else ""
+        _identify_per_segment(
+            cluster_id,
+            segments,
+            embeddings,
+            identifier,
+            assignments,
+            f"重心がどの登録話者からも遠いため{遠さ}",
+        )
+        return
+
+    assignments.set_speaker(cluster_id, matched, distance, candidates)
     logger.info(
         f"Cluster '{cluster_id}' (凝集度 {cohesion_value:.3f}, "
-        f"{len(kept)}/{len(embeddings)}区間) -> {name}"
+        f"{len(kept)}/{len(embeddings)}区間) -> {matched}"
         + (f" (cosine_distance={distance:.6f})" if distance is not None else "")
     )
 
@@ -348,22 +402,29 @@ def _identify_outlier_segments(
         logger.info(f"    {name}: {count}区間")
 
 
+def _gate_failure_reason(embedding_count: int, cohesion_value: float) -> str:
+    """クラスタ単位の照合の条件を満たさなかった理由を返す。
+
+    どちらの条件で落ちたかが分からないと、しきい値の調整ができないため。
+    """
+    if embedding_count < CLUSTER_MIN_SEGMENTS:
+        return f"区間数 {embedding_count} が下限 {CLUSTER_MIN_SEGMENTS} に満たないため"
+    return f"凝集度 {cohesion_value:.3f} が上限 {CLUSTER_COHESION_LIMIT} を超えたため"
+
+
 def _identify_per_segment(
     cluster_id: str,
     segments: List[Tuple[float, float]],
     embeddings: List[np.ndarray],
     identifier,
     assignments: ClusterAssignments,
-    cohesion_value: float,
+    理由: str,
 ) -> None:
-    """クラスタ内同一話者の前提が崩れているので、区間ごとに照合する。"""
-    # どちらの条件で落ちたかが分からないと、しきい値の調整ができない
-    if len(embeddings) < CLUSTER_MIN_SEGMENTS:
-        理由 = f"区間数 {len(embeddings)} が下限 {CLUSTER_MIN_SEGMENTS} に満たないため"
-    else:
-        理由 = (
-            f"凝集度 {cohesion_value:.3f} が上限 {CLUSTER_COHESION_LIMIT} を超えたため"
-        )
+    """クラスタを1つの名前で呼べないので、区間ごとに照合する。
+
+    Args:
+        理由: 区間ごとに照合する理由（ログに出す）。
+    """
     logger.info(
         f"Cluster '{cluster_id}' は{理由}、{len(segments)}区間を1つずつ照合します。"
     )
@@ -405,7 +466,7 @@ def _identify_by_representative_segment(
     """十分な長さの区間が1つも無かったクラスタを、代表区間だけで照合する。
 
     全区間が短いクラスタをまるごと落とさないための逃げ道。材料が短い区間1つしか
-    無く照合が不安定なので、遠ければ ``new_NN`` ではなく ``Unknown_NN`` にする。
+    無いので、遠ければクラスタ丸ごと ``Unknown_NN`` にする。
 
     Raises:
         ValueError: 代表区間が記録されていない場合。
@@ -422,7 +483,7 @@ def _identify_by_representative_segment(
     assignments.embeddings[cluster_id] = embedding
     assignments.representative_clusters.add(cluster_id)
     matched, distance, candidates = identifier.match_within_threshold(embedding)
-    name = matched if matched is not None else unstable_label(cluster_id)
+    name = matched if matched is not None else unknown_speaker_label(cluster_id)
     assignments.set_speaker(cluster_id, name, distance, candidates)
     _log_identification(cluster_id, name, distance)
 
@@ -466,7 +527,7 @@ def dominant_cluster(diarization, segment: Segment) -> Optional[str]:
 def persist_unknown_clusters(
     assignments: ClusterAssignments, wav_path: Optional[Path], output_dir: Path
 ) -> List[Dict[str, Any]]:
-    """``new_NN`` のクラスタの代表音声を書き出し、メタ情報を返す。
+    """``Unknown_NN`` を含むクラスタの音声を書き出し、メタ情報を返す。
 
     Web UI で事後ラベル付けするために使う。
 
@@ -501,10 +562,14 @@ def _persist_one_unknown(
     output_dir: Path,
     cluster_id: str,
 ) -> Optional[Dict[str, Any]]:
-    """1クラスタ分の代表音声を書き出し、メタ情報を返す。失敗時は ``None``。"""
-    segment = assignments.segments.get(cluster_id)
-    if segment is None:
+    """1クラスタ分の ``Unknown_NN`` の音声を書き出し、メタ情報を返す。
+
+    失敗時は ``None``。
+    """
+    found = assignments.unknown_segment(cluster_id)
+    if found is None:
         return None
+    segment, distance, candidate_distances = found
 
     clip_filename = f"clip_{cluster_id}.wav"
     try:
@@ -520,9 +585,9 @@ def _persist_one_unknown(
 
     return {
         "cluster_id": cluster_id,
-        "unknown_label": assignments.speaker_mapping[cluster_id],
-        "distance": assignments.distance_mapping.get(cluster_id),
-        "candidate_distances": assignments.candidate_distance_mapping.get(cluster_id),
+        "unknown_label": unknown_speaker_label(cluster_id),
+        "distance": distance,
+        "candidate_distances": candidate_distances,
         "clip_filename": clip_filename,
         "segment_start": float(segment.start),
         "segment_end": float(segment.end),

@@ -141,13 +141,9 @@ SUBTITLE_BORROW_RATIO = 0.5
 #: これ未満しか無いクラスタは、その中の最長区間を使う。
 MIN_REPRESENTATIVE_SEC = 1.0
 
-#: 照合が不安定だった区間（既知の話者だが短くて決めきれない）に付けるラベルの接頭辞。
-#: 後ろに元のクラスタ番号が付く（SPEAKER_06 → Unknown_06）。
+#: 未知の話者（どの登録話者とも 0.6 より遠かった）に付けるラベルの接頭辞。
+#: 後ろに話者分離での元のクラスタ番号が付く（SPEAKER_06 → Unknown_06）。
 UNKNOWN_LABEL_PREFIX = "Unknown_"
-
-#: まとまっているのに誰とも遠いクラスタ（未登録の新しい話者の候補）の接頭辞。
-#: 後ろに元のクラスタ番号が付く（SPEAKER_02 → new_02）。
-NEW_SPEAKER_LABEL_PREFIX = "new_"
 
 #: 話者分離のどのクラスタとも重ならない行に付けるラベル（比べる声が無い）。
 NO_CLUSTER_LABEL = "Unknown"

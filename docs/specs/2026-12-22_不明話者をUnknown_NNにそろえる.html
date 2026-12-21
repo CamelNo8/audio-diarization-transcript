@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 不明話者を Unknown_NN にそろえる</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>不明話者を Unknown_NN にそろえる</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status doing">実装中</span>（2026-12-22 チャットで決定・「それで実装に入って」で承認）</p>
+</header>
+
+<h2>1. 目的</h2>
+<p>不明話者のラベルを「<strong><code>Unknown_NN</code> ＝ 未知の話者。NN は話者分離で分けたときの元のクラスタ番号</strong>」の1種類にそろえ、報告書で説明しやすくする。
+あわせて、まとまっているのに誰とも遠いクラスタ（今の <code>new_NN</code>）も、バラして1区間ずつ照合する。</p>
+
+<h2>2. 決めたこと（2026-12-22 の質疑）</h2>
+<table>
+  <tr><th>項目</th><th>今</th><th>変更後</th></tr>
+  <tr><td>A の条件（0.5秒以上の区間5つ以上・凝集度0.40以下）を満たし、重心が誰とも遠いクラスタ</td><td>クラスタ丸ごと <code>new_NN</code></td><td><strong>バラして1区間ずつ照合</strong>。近ければその名前、遠ければ <code>Unknown_NN</code>。照合しない0.5秒未満の区間は多数決</td></tr>
+  <tr><td>A の条件を満たし、重心が誰かに近いクラスタの外れ値</td><td>1区間ずつ照合、遠ければ <code>Unknown_NN</code></td><td>変えない</td></tr>
+  <tr><td>A の条件を満たさないクラスタ（B）</td><td>1区間ずつ照合、遠ければ <code>Unknown_NN</code>、0.5秒未満は多数決</td><td>変えない</td></tr>
+  <tr><td>0.5秒以上の区間が無いクラスタ（C）</td><td>代表区間1つで照合、遠ければ <code>Unknown_NN</code></td><td>変えない（話者分離の <code>min_cluster_size: 12</code> によりほぼできないので気にしない）</td></tr>
+  <tr><td>どのクラスタとも時刻が重ならない字幕の行</td><td>番号なしの <code>Unknown</code></td><td>変えない（比べる声が無いので NN を付けられない）</td></tr>
+  <tr><td>声紋DBを選ばずに実行したとき</td><td>全クラスタ <code>new_NN</code></td><td>全クラスタ <code>Unknown_NN</code>（<code>new_NN</code> をなくすことに伴う変更）</td></tr>
+  <tr><td>Web「不明話者に名前を付ける」画面</td><td><code>new_NN</code> のクラスタだけ</td><td><strong><code>Unknown_NN</code> をクラスタごとにまとめて出す</strong>。名前を付けると、その <code>Unknown_NN</code> の行がすべてその名前に変わる</td></tr>
+</table>
+
+<h3>Web 画面で試聴・登録する音声</h3>
+<ul>
+  <li>そのクラスタで <code>Unknown_NN</code> になった区間のうち、<strong>一番長い区間</strong>を使う（クラスタ全体の最長区間だと、既知の人の声のことがあるため）</li>
+  <li>クラスタ丸ごと <code>Unknown_NN</code> のとき（声紋DBなし・C）は、今までどおりクラスタの代表区間（最長の区間）を使う</li>
+  <li>画面に出す距離は、その区間の照合距離</li>
+</ul>
+
+<h2>3. 変更内容</h2>
+<ul>
+  <li><code>src/diarization/clusters.py</code>
+    <ul>
+      <li><code>_identify_whole_cluster</code>: 重心が誰とも遠ければ、<code>_identify_per_segment</code> に回す（理由「重心がどの登録話者からも遠いため（距離 x.xxx）」をログに出す）</li>
+      <li><code>unknown_cluster_ids</code>: <code>Unknown_NN</code> の区間を持つクラスタ（または丸ごと <code>Unknown_NN</code> のクラスタ）を返す</li>
+      <li><code>persist_unknown_clusters</code>: 上の「試聴・登録する音声」の決まりで区間を選ぶ。<code>unknown_label</code> は <code>Unknown_NN</code></li>
+      <li><code>label_all_as_new_speakers</code> → <code>label_all_as_unknown</code>（全クラスタ <code>Unknown_NN</code>）</li>
+    </ul>
+  </li>
+  <li><code>src/diarization/unknown_labels.py</code>: <code>new_speaker_label</code> を消す。<code>unstable_label</code> は意味が「未知の話者」になるので <code>unknown_speaker_label</code> に改名する。<code>is_unidentified</code> は <code>Unknown_NN</code> と <code>Unknown</code> だけを不明とする</li>
+  <li><code>src/config.py</code>: <code>NEW_SPEAKER_LABEL_PREFIX</code> を消す</li>
+  <li><code>src/speaker_verification.py</code>・<code>segment_identify.py</code>・評価スクリプト・<code>speaker_identifier.py</code> の docstring: 呼び出し名と説明を合わせる</li>
+  <li><code>README.md</code>: ラベルの表・出力例・Web 画面・ログの説明を直す</li>
+  <li>報告書用エクセル（<code>temp/</code>、git 管理外）: 新しい決まりで作り直し、<strong>セリフの例つきの表</strong>を足す</li>
+</ul>
+
+<h2>4. 仕様変更に伴って期待値が変わる既存テスト</h2>
+<table>
+  <tr><th>テスト</th><th>変更</th></tr>
+  <tr><td><code>test_unknown_labels.py</code>（new_speaker_label の3件・is_unidentified の new_02）</td><td>new_NN をなくすので消す／<code>new_02</code> は不明に数えない側へ移す。unstable_label は改名</td></tr>
+  <tr><td><code>test_cluster_gate.py</code> の「重心が遠いクラスタは new_02」</td><td>「バラして1区間ずつ照合し、遠い区間は Unknown_02」に置き換える</td></tr>
+  <tr><td><code>test_speaker_verification.py</code>（声紋DBなしで new_00 / new_01）</td><td>Unknown_00 / Unknown_01 にする</td></tr>
+  <tr><td><code>test_diarization_clusters.py</code>（new_01 を使う永続化のテスト）</td><td>Unknown_01 を使う形にし、「Unknown_NN になった最長の区間を切り出す」を足す</td></tr>
+  <tr><td><code>test_diarization_transcript_log.py</code>・<code>test_verification_log.py</code>・<code>test_web_unknowns.py</code>・<code>test_evaluation_speaker_accuracy.py</code> で <code>new_NN</code> を例に使っているもの</td><td>例のラベルを <code>Unknown_NN</code> に置き換える（確かめている中身は変えない）</td></tr>
+</table>
+
+<h2>5. やらないこと</h2>
+<ul>
+  <li>C（代表区間1つで照合）の変更</li>
+  <li>0.5秒・凝集度0.40・区間数5・しきい値0.6 の変更</li>
+  <li>過去のジョブ（<code>new_NN</code> で保存済み）の書き換え。Web 画面は保存されたラベルの文字列で置換するので、そのまま動く</li>
+</ul>
+
+<h2>6. ToDo</h2>
+<div class="phase"><h3>フェーズ1: ラベルを Unknown_NN にそろえる</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（重心が遠いクラスタはバラして照合／近い区間は名前・遠い区間は Unknown_NN／声紋DBなしは Unknown_NN／Web に出すクラスタ／試聴する区間の選び方／is_unidentified）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td><code>clusters.py</code>・<code>unknown_labels.py</code> などを直し、<code>new_NN</code> をなくす</td><td><span class="status done">完了</span></td></tr>
+<tr><td>3</td><td>既存テストの例を Unknown_NN に置き換え、全テストと <code>ruff check</code> を通す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td>README を直す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>5</td><td>報告書用エクセルを作り直す（セリフの例つき）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td>Spark で転スラ第1話を流し、ラベルと認識率を確かめて記録する</td><td><span class="status todo">未着手</span></td></tr></table></div>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

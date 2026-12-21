@@ -170,7 +170,7 @@ class Test最寄りの話者:
     def test_クラスタ単位なら全候補のうち最も近い話者が入る(self):
         assignments = ClusterAssignments()
         assignments.set_speaker(
-            "SPEAKER_00", "new_00", 0.9, {"三上": 0.9, "田村": 0.95}
+            "SPEAKER_00", "Unknown_00", 0.9, {"三上": 0.9, "田村": 0.95}
         )
 
         assert _1行目(assignments)["nearest"] == "三上"
@@ -186,7 +186,7 @@ class Test最寄りの話者:
 
     def test_距離が無ければ空になる(self):
         assignments = ClusterAssignments()
-        assignments.set_speaker("SPEAKER_00", "new_00", None, None)
+        assignments.set_speaker("SPEAKER_00", "Unknown_00", None, None)
 
         assert _1行目(assignments)["nearest"] == ""
 

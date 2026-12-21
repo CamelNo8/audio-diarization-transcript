@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 短い区間だけのクラスタも区間ごとに照合する</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>短い区間だけのクラスタも区間ごとに照合する</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status hold">見送り</span>（2026-12-22。0.5秒未満の区間だけのクラスタは話者分離の設定上ほぼできないので、C は今のまま触らないと決めた。後継: 2026-12-22_不明話者をUnknown_NNにそろえる.html）</p>
+</header>
+
+<h2>1. 目的</h2>
+<p>話者照合の振り分けを <strong>A（クラスタ単位）と B（1区間ずつ）の2つだけ</strong>にする。
+いまある C（0.5秒以上の区間が1つも無いクラスタを、代表区間1つだけで照合する）をなくし、そのクラスタも B と同じく1区間ずつ照合する。</p>
+
+<h2>2. いまの仕組み</h2>
+<table>
+  <tr><th>振り分け</th><th>条件</th><th>照合のしかた</th></tr>
+  <tr><td>A</td><td>0.5秒以上の区間が5つ以上、かつ凝集度0.40以下</td><td>外れ値を除いた重心でクラスタ単位に照合。外れ値は1区間ずつ</td></tr>
+  <tr><td>B</td><td>0.5秒以上の区間が1つ以上あり、A の条件を満たさない</td><td>0.5秒以上の区間を1区間ずつ照合。0.5秒未満の区間はクラスタ内の多数決</td></tr>
+  <tr><td>C</td><td>0.5秒以上の区間が1つも無い</td><td>一番長い区間（代表区間）1つだけで照合し、結果をクラスタ全体に付ける。遠ければ <code>Unknown_NN</code></td></tr>
+</table>
+<p>C は「B に回すと照合できる区間が0件になり、多数決が取れずに止まる」のを避けるための逃げ道だった。
+話者分離（pyannote 3.1）は特徴12個未満の小さいクラスタを近くの大きいクラスタに吸収する（<code>min_cluster_size: 12</code>）ため、C はほぼ起きない。12/22 の転スラ第1話でも0件だった。</p>
+
+<h2>3. 決めたこと（2026-12-22）</h2>
+<table>
+  <tr><th>項目</th><th>決定</th></tr>
+  <tr><td>振り分け</td><td>A と B の2つだけにする。C（<code>_identify_by_representative_segment</code>）は消す</td></tr>
+  <tr><td>0.5秒以上の区間が1つも無いクラスタ</td><td>B に回し、<strong>0.5秒未満の区間も含めて全区間を1区間ずつ照合</strong>する（ユーザー回答「短い区間も1つずつ照合」）。0.5秒以上の区間が1つでもあるクラスタは、今までどおり0.5秒未満を照合しない</td></tr>
+  <tr><td>ラベル</td><td>B と同じ。距離0.6以下ならその名前、超えたら <code>Unknown_NN</code>（NN は元のクラスタ番号）。全区間を照合するので、多数決で決まる区間は無い</td></tr>
+  <tr><td>ログの <code>match_method</code></td><td>その区間は <code>segment</code> になる。<code>representative</code> は使わなくなるので消す（評価スクリプトの分類「クラスタ単位」からも外す）</td></tr>
+  <tr><td>実行ログの理由</td><td>「0.5秒以上の区間が無いため、0.5秒未満も含めた N 区間を1つずつ照合します」と出す（どの理由で B に来たか追えるように）</td></tr>
+</table>
+
+<div class="banner warn">
+<h3>確認してほしい点</h3>
+<ul>
+  <li><strong>全区間が無音で、特徴が1つも取れないクラスタ</strong> … 無音の区間は飛ばす決まりなので、照合結果が0件になりうる。
+    <strong>提案: クラスタ丸ごと <code>Unknown_NN</code> にする</strong>（比べられる声が無い＝照合が成り立たないため）。エラーで止める案もある。どちらにするか決めてほしい</li>
+  <li><strong>極端に短い区間（0.1秒未満など）</strong> … 声の特徴を取り出すモデルが計算できずエラーになる可能性がある（未確認）。
+    その場合は「無音以外の抽出失敗は止める」という今の決まりどおり処理が止まる。転スラでは C が0件なので実データでは試せない</li>
+</ul>
+</div>
+
+<h2>4. 変更内容</h2>
+<ul>
+  <li><code>src/diarization/clusters.py</code>
+    <ul>
+      <li><code>_collect_cluster_embeddings</code> に「使う区間の最短の長さ」を引数で渡せるようにする（既定は今の0.5秒）</li>
+      <li><code>identify_clusters</code>: 0.5秒以上の区間が0件なら、最短0秒で集め直して <code>_identify_per_segment</code> に回す</li>
+      <li><code>_identify_per_segment</code>: 理由の文言に「0.5秒以上の区間が無い」を足す。照合結果が0件（全区間が無音）のときの扱いを入れる（上の確認事項）</li>
+      <li><code>_identify_by_representative_segment</code>、<code>ClusterAssignments.representative_clusters</code>、<code>match_method_at</code> の <code>representative</code> 分岐を消す</li>
+      <li>代表区間の選択（<code>pick_representative_segment</code>）は、Web の試聴と未登録話者の保存で使うので残す</li>
+    </ul>
+  </li>
+  <li><code>src/config.py</code>: <code>MATCH_METHOD_REPRESENTATIVE</code> を消す</li>
+  <li><code>src/evaluation/speaker_accuracy.py</code>: 照合のしかたの分類から <code>representative</code> を外す</li>
+  <li><code>README.md</code>: 照合ロジックとログ列の説明から C（代表区間1つで照合）を消す</li>
+  <li>報告書用エクセル（<code>temp/不明話者ラベルの付け方.xlsx</code>、git 管理外）: 表1の⑤・表3の C を消し、B に「0.5秒以上の区間が無ければ短い区間も1つずつ照合」を足す</li>
+</ul>
+
+<h2>5. 仕様変更に伴って期待値が変わる既存テスト</h2>
+<table>
+  <tr><th>テスト</th><th>変更</th></tr>
+  <tr><td><code>test_cluster_gate.py</code> の「代表区間だけで照合して遠ければUnknownになる」「代表区間だけで照合したクラスタが記録される」「代表区間だけの照合で失敗すると止まる」</td><td>C が無くなるので、「短い区間だけのクラスタは全区間を1区間ずつ照合する」系のテストに置き換える</td></tr>
+  <tr><td><code>test_diarization_transcript_log.py</code> の「代表区間だけで照合したクラスタの行はrepresentativeになる」</td><td>「短い区間だけのクラスタの行は segment になる」に置き換える</td></tr>
+  <tr><td><code>test_evaluation_speaker_accuracy.py</code> の分類表の <code>representative</code> の行</td><td>消す</td></tr>
+</table>
+
+<h2>6. やらないこと</h2>
+<ul>
+  <li>0.5秒という線引きそのものの変更（別に測ってから決める）</li>
+  <li>A の条件（区間数5以上・凝集度0.40以下）の変更</li>
+  <li>話者分離の設定（<code>min_cluster_size</code> など）の変更</li>
+</ul>
+
+<h2>7. ToDo</h2>
+<div class="phase"><h3>フェーズ1: C をなくして B にまとめる</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（短い区間だけのクラスタは全区間を1区間ずつ照合／遠い区間は Unknown_NN／近い区間は名前／match_method は segment／照合の失敗で止まる／全区間が無音のときの扱い）</td><td><span class="status todo">未着手</span></td></tr>
+<tr><td>2</td><td><code>clusters.py</code> を直し、C と <code>representative</code> を消す（config・評価スクリプトも）</td><td><span class="status todo">未着手</span></td></tr>
+<tr><td>3</td><td>全テストと <code>ruff check</code> を通す</td><td><span class="status todo">未着手</span></td></tr>
+<tr><td>4</td><td>README と報告書用エクセルを直す</td><td><span class="status todo">未着手</span></td></tr></table></div>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

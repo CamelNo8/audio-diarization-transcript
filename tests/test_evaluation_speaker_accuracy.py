@@ -184,15 +184,6 @@ class Testゆるめの採点:
 
         assert 結果.correct == 1.0
 
-    def test_new_NNも最寄りの話者として採点される(self):
-        結果 = score_line(
-            _正解(0, 2, "三上"),
-            [_出力(0, 2, "new_02", nearest="田村")],
-            lenient=True,
-        )
-
-        assert 結果.error == 1.0
-
     def test_最寄りが無いUnknownはUnknownのまま(self):
         結果 = score_line(
             _正解(0, 2, "三上"), [_出力(0, 2, "Unknown", "none")], lenient=True

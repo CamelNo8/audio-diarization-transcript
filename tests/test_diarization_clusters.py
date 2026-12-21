@@ -16,6 +16,11 @@ from pyannote.core import Segment
 from src.diarization import clusters
 from src.diarization.clusters import ClusterAssignments
 from src.diarization.processor import create_transcript_csv_path
+from src.diarization.segment_identify import SegmentAssignment
+
+
+def _区間の結果(start: float, end: float, speaker: str, distance: float):
+    return SegmentAssignment(start, end, speaker, "三上", distance, {"三上": distance})
 
 
 @pytest.fixture
@@ -46,15 +51,25 @@ class Test話者メタ情報の記録:
         assert 割り当て.distance_mapping["SPEAKER_00"] is None
         assert 割り当て.candidate_distance_mapping["SPEAKER_00"] is None
 
-    def test_新規話者のクラスタだけが記録順に取り出される(self, 割り当て):
-        割り当て.set_speaker("SPEAKER_02", "new_02", None, None)
+    def test_丸ごとUnknownのクラスタが記録順に取り出される(self, 割り当て):
+        割り当て.set_speaker("SPEAKER_02", "Unknown_02", None, None)
         割り当て.set_speaker("SPEAKER_00", "太郎", 0.1, None)
-        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
 
         assert 割り当て.unknown_cluster_ids() == ["SPEAKER_02", "SPEAKER_01"]
 
-    def test_照合が不安定なUnknownのクラスタは取り出されない(self, 割り当て):
-        割り当て.set_speaker("SPEAKER_03", "Unknown_03", None, None)
+    def test_Unknownの区間を持つクラスタが取り出される(self, 割り当て):
+        割り当て.set_speaker("SPEAKER_05", "三上", None, None)
+        割り当て.set_segment_assignments(
+            "SPEAKER_05",
+            [_区間の結果(0, 2, "三上", 0.3), _区間の結果(3, 4, "Unknown_05", 0.8)],
+        )
+
+        assert 割り当て.unknown_cluster_ids() == ["SPEAKER_05"]
+
+    def test_Unknownが無いクラスタは取り出されない(self, 割り当て):
+        割り当て.set_speaker("SPEAKER_05", "三上", None, None)
+        割り当て.set_segment_assignments("SPEAKER_05", [_区間の結果(0, 2, "三上", 0.3)])
 
         assert 割り当て.unknown_cluster_ids() == []
 
@@ -95,11 +110,11 @@ class Test未知クラスタの永続化:
         monkeypatch.setattr("src.diarization.clusters.extract_audio", _fake)
         return 呼び出し
 
-    def test_新規話者のクラスタだけが書き出される(
+    def test_Unknownのクラスタだけが書き出される(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
         割り当て.set_speaker("SPEAKER_00", "太郎", 0.1, {"太郎": 0.1})
-        割り当て.set_speaker("SPEAKER_01", "new_01", 0.9, {"太郎": 0.9})
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", 0.9, {"太郎": 0.9})
         割り当て.segments = {
             "SPEAKER_00": Segment(0.0, 2.0),
             "SPEAKER_01": Segment(3.0, 5.5),
@@ -109,12 +124,47 @@ class Test未知クラスタの永続化:
 
         assert len(結果) == 1
         assert 結果[0]["cluster_id"] == "SPEAKER_01"
-        assert 結果[0]["unknown_label"] == "new_01"
+        assert 結果[0]["unknown_label"] == "Unknown_01"
+
+    def test_区間ごとに照合したクラスタはUnknownの区間の最長を切り出す(
+        self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
+    ):
+        割り当て.set_speaker("SPEAKER_05", "三上", None, None)
+        割り当て.segments = {"SPEAKER_05": Segment(0.0, 3.0)}
+        割り当て.set_segment_assignments(
+            "SPEAKER_05",
+            [
+                _区間の結果(0.0, 3.0, "三上", 0.3),
+                _区間の結果(4.0, 5.0, "Unknown_05", 0.7),
+                _区間の結果(6.0, 7.5, "Unknown_05", 0.8),
+            ],
+        )
+
+        項目 = clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c")[0]
+
+        assert (項目["unknown_label"], 項目["segment_start"], 項目["segment_end"]) == (
+            "Unknown_05",
+            6.0,
+            7.5,
+        )
+
+    def test_Unknownの区間の距離が記録される(
+        self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
+    ):
+        割り当て.set_speaker("SPEAKER_05", "三上", None, None)
+        割り当て.segments = {"SPEAKER_05": Segment(0.0, 3.0)}
+        割り当て.set_segment_assignments(
+            "SPEAKER_05", [_区間の結果(6.0, 7.5, "Unknown_05", 0.8)]
+        )
+
+        項目 = clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c")[0]
+
+        assert (項目["distance"], 項目["candidate_distances"]) == (0.8, {"三上": 0.8})
 
     def test_メタ情報に距離と代表区間が入る(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "new_01", 0.9, {"太郎": 0.9})
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", 0.9, {"太郎": 0.9})
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
 
         項目 = clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c")[0]
@@ -128,7 +178,7 @@ class Test未知クラスタの永続化:
     def test_代表音声が出力ディレクトリに書き出される(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
         出力先 = tmp_path / "clusters"
 
@@ -141,7 +191,7 @@ class Test未知クラスタの永続化:
     def test_代表区間が無いクラスタは飛ばされる(
         self, 割り当て, 一時WAV, tmp_path, 切り出しを記録
     ):
-        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
 
         assert (
             clusters.persist_unknown_clusters(割り当て, 一時WAV, tmp_path / "c") == []
@@ -154,7 +204,7 @@ class Test未知クラスタの永続化:
             raise subprocess.CalledProcessError(1, "ffmpeg", stderr="失敗")
 
         monkeypatch.setattr("src.diarization.clusters.extract_audio", _fail)
-        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
         割り当て.segments = {"SPEAKER_01": Segment(3.0, 5.5)}
 
         assert (
@@ -162,7 +212,7 @@ class Test未知クラスタの永続化:
         )
 
     def test_一時WAVが無ければ空リストを返す(self, 割り当て, tmp_path):
-        割り当て.set_speaker("SPEAKER_01", "new_01", None, None)
+        割り当て.set_speaker("SPEAKER_01", "Unknown_01", None, None)
 
         assert clusters.persist_unknown_clusters(割り当て, None, tmp_path / "c") == []
 

@@ -208,8 +208,8 @@ class SpeakerIdentifier:
     ) -> Tuple[Optional[str], Optional[float], Optional[Dict[str, float]]]:
         """閾値以内で最も近い登録話者を返す。
 
-        不明なときのラベル（``new_NN`` / ``Unknown_NN``）は、なぜ不明になったかで
-        変わるので、ここでは付けない（:mod:`src.diarization.unknown_labels`）。
+        不明なときのラベル（``Unknown_NN``）は元のクラスタ番号が要るので、
+        ここでは付けない（:mod:`src.diarization.unknown_labels`）。
 
         Args:
             embedding: 照合したい区間の埋め込み（長さ1に揃えたもの）。

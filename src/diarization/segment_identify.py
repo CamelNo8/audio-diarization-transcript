@@ -13,7 +13,7 @@ from typing import Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
-from src.diarization.unknown_labels import unstable_label
+from src.diarization.unknown_labels import unknown_speaker_label
 
 
 @dataclass(frozen=True)
@@ -98,7 +98,7 @@ def _identify_one(
     return SegmentAssignment(
         start=start,
         end=end,
-        speaker=speaker if speaker is not None else unstable_label(cluster_id),
+        speaker=speaker if speaker is not None else unknown_speaker_label(cluster_id),
         nearest=nearest,
         distance=distance,
         candidate_distances=candidates,

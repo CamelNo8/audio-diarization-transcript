@@ -333,7 +333,7 @@ class Test残りの再照合:
             "clusters": [
                 {
                     "cluster_id": "SPEAKER_01",
-                    "unknown_label": "new_01",
+                    "unknown_label": "Unknown_01",
                     "clip_filename": "clip_1.wav",
                     "resolved": False,
                 }
@@ -364,4 +364,4 @@ class Test残りの再照合:
         )
 
         assert 対象.job["clusters"][0]["resolved_name"] == "花子"
-        assert mapping == {"new_01": ("花子", 0.2)}
+        assert mapping == {"Unknown_01": ("花子", 0.2)}

@@ -302,7 +302,7 @@ class Test外れ値区間の個別照合:
 class Test不明話者のラベル:
     """不明になった理由ごとに、元のクラスタ番号の付いたラベルにする。"""
 
-    def test_まとまっているのに誰とも遠いクラスタはnewになる(
+    def test_誰とも遠いクラスタはバラして照合され遠い区間はUnknownになる(
         self, 波形を向きにする, tmp_path
     ):
         diarization = _分離結果(
@@ -314,9 +314,34 @@ class Test不明話者のラベル:
             diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
         )
 
-        assert assignments.speaker_mapping["SPEAKER_02"] == "new_02"
+        assert {a.speaker for a in assignments.segment_assignments["SPEAKER_02"]} == {
+            "Unknown_02"
+        }
 
-    def test_newのクラスタでも距離は記録される(self, 波形を向きにする, tmp_path):
+    def test_重心が遠くてもバラした区間が近ければその名前になる(
+        self, 波形を向きにする, tmp_path
+    ):
+        # 0〜4度の5区間。重心（約2度）は遠く、4度の区間だけ三上に近いとする
+        def 判定(embedding):
+            度 = np.rad2deg(np.arcsin(float(np.asarray(embedding).reshape(-1)[1])))
+            if 度 > 3.5:
+                return "三上", 0.2, {"三上": 0.2}
+            return _遠い(embedding)
+
+        diarization = _分離結果(
+            [(float(i), float(i) + 2.0, "SPEAKER_02") for i in range(5)]
+        )
+        assignments = ClusterAssignments()
+
+        clusters.identify_clusters(
+            diarization, _擬似照合器(判定), tmp_path / "x.wav", assignments
+        )
+
+        assert assignments.speaker_at("SPEAKER_02", 4.5, 5.5)[0] == "三上"
+
+    def test_重心が遠いクラスタの行は区間ごとの照合として記録される(
+        self, 波形を向きにする, tmp_path
+    ):
         diarization = _分離結果(
             [(float(i), float(i) + 2.0, "SPEAKER_02") for i in range(5)]
         )
@@ -326,7 +351,7 @@ class Test不明話者のラベル:
             diarization, _擬似照合器(_遠い), tmp_path / "x.wav", assignments
         )
 
-        assert assignments.distance_mapping["SPEAKER_02"] == 0.9
+        assert assignments.match_method_at("SPEAKER_02", 0.5, 1.0) == "segment"
 
     def test_外れ値の区間が遠ければ元のクラスタ番号のUnknownになる(
         self, 波形を向きにする, tmp_path

@@ -29,7 +29,7 @@ class _擬似話者分離:
 class Test区間の照合:
     """verify_segments — 話者分離の各クラスタに話者名を付ける。"""
 
-    def test_照合器が無いときは全クラスタが新規話者になる(self):
+    def test_照合器が無いときは全クラスタが未知の話者になる(self):
         分離結果 = _擬似話者分離(
             {
                 "SPEAKER_00": [Segment(0.0, 2.0)],
@@ -40,8 +40,8 @@ class Test区間の照合:
         割り当て = speaker_verification.verify_segments(分離結果, None, None)
 
         assert 割り当て.speaker_mapping == {
-            "SPEAKER_00": "new_00",
-            "SPEAKER_01": "new_01",
+            "SPEAKER_00": "Unknown_00",
+            "SPEAKER_01": "Unknown_01",
         }
 
     def test_代表区間は最長の区間が選ばれる(self):
