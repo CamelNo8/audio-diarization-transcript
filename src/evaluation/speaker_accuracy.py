@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +32,7 @@ from typing import Any, Optional, Sequence
 
 from src.common.csv_io import read_dict_rows, write_rows
 from src.common.logging import configure_logging, get_logger
+from src.common.speaker_names import normalize_speaker_name
 from src.common.timecode import colon_ms_to_comma_ms, time_str_to_seconds
 from src.config import (
     MATCH_METHOD_CLUSTER,
@@ -381,7 +381,7 @@ def _normalize_name(name: str) -> str:
     声紋DBのファイル名から付いた話者名は、Mac で作ると「ウ＋濁点」のように
     濁点が分かれた形（NFD）になり、正解字幕の「ヴ」と文字列が一致しない。
     """
-    return unicodedata.normalize("NFC", name.strip())
+    return normalize_speaker_name(name.strip())
 
 
 def _label(output: OutputLine, lenient: bool) -> str:
