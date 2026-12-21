@@ -3,6 +3,8 @@
 正解字幕の1行ごとに、時刻が重なる出力行の話者名で採点する。
 """
 
+import unicodedata
+
 import pytest
 
 from src.evaluation.speaker_accuracy import (
@@ -44,6 +46,11 @@ class Test正解字幕の話者欄:
 
     def test_空欄なら空になる(self):
         assert parse_truth_speakers("") == frozenset()
+
+    def test_濁点が分かれた話者名は合成した形にそろう(self):
+        分解 = unicodedata.normalize("NFD", "ヴェルドラ")
+
+        assert parse_truth_speakers(分解) == {"ヴェルドラ"}
 
 
 class Test正解字幕の下ごしらえ:
@@ -268,6 +275,20 @@ class Test出力ログの読み込み:
         lines = read_output_log(path)
 
         assert lines == [OutputLine(8.0, 9.5, "Unknown_06", "segment", "三上")]
+
+    def test_濁点が分かれた話者名は合成した形にそろう(self, tmp_path):
+        # Mac で作ったファイル名由来の話者名は「ウ＋濁点」に分かれていることがある
+        分解 = unicodedata.normalize("NFD", "ヴェルドラ")
+        path = tmp_path / "log.csv"
+        path.write_text(
+            "start,end,cluster_label,speaker,text,cosine_distance,match_method,nearest\n"
+            f"00:00:01:000,00:00:02:000,SPEAKER_06,{分解},a,0.1,cluster,{分解}\n",
+            encoding="utf-8",
+        )
+
+        line = read_output_log(path)[0]
+
+        assert (line.speaker, line.nearest) == ("ヴェルドラ", "ヴェルドラ")
 
     def test_照合方法の列が無い古いログはエラーになる(self, tmp_path):
         path = tmp_path / "old.csv"

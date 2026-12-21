@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -147,9 +148,8 @@ def parse_truth_speakers(raw: str) -> frozenset:
     names = [raw]
     for separator in _SPEAKER_SEPARATORS:
         names = [part for name in names for part in name.split(separator)]
-    return frozenset(
-        name.strip() for name in names if name.strip() and name.strip() != _NO_SPEAKER
-    )
+    cleaned = (_normalize_name(name) for name in names)
+    return frozenset(name for name in cleaned if name and name != _NO_SPEAKER)
 
 
 def prepare_truth(
@@ -207,9 +207,9 @@ def read_output_log(path: str | Path) -> list[OutputLine]:
         OutputLine(
             start=_log_time_to_seconds(row["start"]),
             end=_log_time_to_seconds(row["end"]),
-            speaker=row["speaker"],
+            speaker=_normalize_name(row["speaker"]),
             match_method=row["match_method"],
-            nearest=row["nearest"],
+            nearest=_normalize_name(row["nearest"]),
         )
         for row in rows
     ]
@@ -373,6 +373,15 @@ def write_detail_csv(
             ]
         )
     write_rows(Path(path), rows)
+
+
+def _normalize_name(name: str) -> str:
+    """話者名の文字の表し方をそろえる。
+
+    声紋DBのファイル名から付いた話者名は、Mac で作ると「ウ＋濁点」のように
+    濁点が分かれた形（NFD）になり、正解字幕の「ヴ」と文字列が一致しない。
+    """
+    return unicodedata.normalize("NFC", name.strip())
 
 
 def _label(output: OutputLine, lenient: bool) -> str:
