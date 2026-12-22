@@ -68,6 +68,12 @@ _SCENE_PAREN_RE = re.compile(r"^\s*[（(](.+)[)）]\s*$")
 #: 半角カンマが引用されず列が割れるため、この文字で繋ぎ直す。
 _SCRIPT_TEXT_DELIMITER = ","
 
+#: 書き起こし .txt で、1つの字幕を折り返す位置を表す文字。
+_SCRIPT_LINE_BREAK_MARK = "|"
+
+#: 書き起こし .txt の行頭の番号（``11<タブ>本文``）。
+_LINE_NUMBER_RE = re.compile(r"[0-9]+\t")
+
 #: 警告メッセージに載せる台詞の先頭の文字数。
 _WARNING_EXCERPT_CHARS = 40
 
@@ -207,8 +213,9 @@ def script_csv_from_text(txt_bytes: bytes) -> bytes:
     - ``<話者>:<本文>`` / ``<話者>：<本文>`` → type=dialogue, speaker=話者
     - それ以外 → type=dialogue, speaker=空, contents=台詞
 
-    1 台詞の中の折り返し（セル内改行）は改行のまま残す。字幕 SRT は 1 つの
-    字幕の中の改行をそのまま扱えるため、入力どおりの行数で表示される。
+    1 台詞の中の折り返し（セル内改行と半角の ``|``）は改行として残す。字幕 SRT は
+    1 つの字幕の中の改行をそのまま扱えるため、入力どおりの行数で表示される。
+    すべての台詞が「数字＋タブ」で始まるときは、行番号とみなして取り除く。
 
     id は 1 から連番、scene_id は空欄。
 
@@ -240,30 +247,51 @@ def _script_entries(text: str) -> list[str]:
     Returns:
         台詞の文字列のリスト（空の台詞は含まない）。
     """
-    entries = []
-    for record in csv.reader(io.StringIO(text, newline="")):
-        entry = _join_record(record)
-        if not entry:
-            continue
+    records = [_join_record(r) for r in csv.reader(io.StringIO(text, newline=""))]
+    # 番号だけの行はタブが行末に来る。空白を落とすと番号と見分けられなくなるため、
+    # 整形より先に番号を取り除く。
+    records = _strip_line_numbers([r for r in records if r.strip()])
+    entries = [entry for entry in map(_strip_each_line, records) if entry]
+    for entry in entries:
         _warn_if_too_many_line_breaks(entry)
-        entries.append(entry)
     return entries
 
 
 def _join_record(record: list[str]) -> str:
     """CSV の 1 レコードを 1 つの台詞の文字列に戻す。
 
-    割れた列を繋ぎ直し、改行を ``\n`` に揃え、各行の前後の空白と空行を落とす。
+    割れた列を繋ぎ直し、改行と折り返しの記号（``|``）を ``\n`` に揃える。
 
     Args:
         record: :class:`csv.reader` が返した 1 レコード。
 
     Returns:
-        整形後の台詞。中身が空白だけなら空文字。
+        台詞の文字列（前後の空白や空行は残っている）。
     """
     joined = _SCRIPT_TEXT_DELIMITER.join(record)
     joined = joined.replace("\r\n", "\n").replace("\r", "\n")
-    lines = [line.strip() for line in joined.split("\n")]
+    return joined.replace(_SCRIPT_LINE_BREAK_MARK, "\n")
+
+
+def _strip_line_numbers(records: list[str]) -> list[str]:
+    """すべての台詞が番号で始まるときだけ、行頭の番号とタブを取り除く。
+
+    一部だけが番号で始まる場合は、本文の数字かもしれないので何もしない。
+
+    Args:
+        records: 空の台詞を除いた台詞のリスト。
+
+    Returns:
+        番号を取り除いた台詞のリスト。
+    """
+    if not all(_LINE_NUMBER_RE.match(record) for record in records):
+        return records
+    return [_LINE_NUMBER_RE.sub("", record, count=1) for record in records]
+
+
+def _strip_each_line(record: str) -> str:
+    """各行の前後の空白と空行を落とす。中身が空白だけなら空文字を返す。"""
+    lines = [line.strip() for line in record.split("\n")]
     return "\n".join(line for line in lines if line)
 
 

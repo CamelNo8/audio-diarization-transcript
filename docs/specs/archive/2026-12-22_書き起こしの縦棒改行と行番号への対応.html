@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 書き起こしテキストの「|」改行と行番号への対応</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.info { border-color: var(--blue-900); }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  .verdict-ng { color: var(--red-800); font-weight: 700; }
+  .verdict-ok { color: var(--green-800); font-weight: 700; }
+  .verdict-mid { color: var(--yellow-900); font-weight: 700; }
+  .out { color: var(--gray-536); }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="page">
+  <h1>書き起こしテキストの「|」改行と行番号への対応</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status done">完了</span>（同日承認・実装）</p>
+</header>
+
+<div class="banner info">
+  <h3>この仕様書でやる2件</h3>
+  <ol>
+    <li><strong><code>|</code> を「字幕の中の改行」として読む</strong>（依頼の内容）</li>
+    <li><strong>行頭の「番号＋タブ」を取り除く</strong>（調べて分かった、同じファイルを使うのに必要な対応）</li>
+  </ol>
+  <p>どちらも <code>.txt</code> を台本CSVに変える入口だけを直す。照合の計算、対応表、SRT の書き出しは変えない。</p>
+</div>
+
+<h2>1. 今のまま入れるとどうなるか</h2>
+<p><code>転スラ_書き起こし.txt</code>（279行）を今の変換に通した結果。</p>
+<table>
+  <tr><th>入力（⇥ はタブ）</th><th>今の照合用テキスト</th><th>問題</th></tr>
+  <tr><td><code>11⇥一応大手と言われる|ゼネコンに入社し</code></td><td><code>11 一応大手と言われる|ゼネコンに入社し</code></td><td><code>|</code> と番号が本文に混ざる。字幕にもそのまま表示される</td></tr>
+  <tr><td><code>3⇥[戦闘機のエンジン音]</code></td><td><code>3</code></td><td>番号のせいで効果音の行と見分けられず、セリフとつながりうる</td></tr>
+</table>
+<table>
+  <tr><th>項目</th><th>実測</th></tr>
+  <tr><td>番号＋タブで始まる行</td><td>279 / 279行（1からの連番）</td></tr>
+  <tr><td><code>|</code> を含む行</td><td>72行（すべて1行に1個。最大2行表示）</td></tr>
+  <tr><td>効果音だけの行と判定された数</td><td class="verdict-ng">今は0行（番号を外すと9行）</td></tr>
+</table>
+
+<h2>2. 直し方</h2>
+<h3>2-1. 「|」を改行に置き換える</h3>
+<ul>
+  <li>半角の <code>|</code> を、1つの字幕の中の改行に置き換える。前後の空白は落とす</li>
+  <li>改行は照合のときに半角スペースへまとめられる（既存の動き）。<code>|</code> が照合の邪魔をすることはなくなる</li>
+  <li>対応表と SRT には改行のまま残るので、字幕は2行で表示される</li>
+  <li>これまでの <code>"…"</code> で囲む書き方も、そのまま使える</li>
+</ul>
+<h3>2-2. 行頭の番号を取り除く</h3>
+<ul>
+  <li><strong>空行を除くすべての台詞が「数字＋タブ」で始まるときだけ</strong>、番号とタブを取り除く</li>
+  <li>1つでも番号の無い台詞があれば何もしない。本文の数字を誤って消さないため</li>
+  <li>「30歳童貞で…」のような本文の数字は、直後がタブではないので消えない</li>
+  <li>番号だけで本文が空の行は、空行と同じく捨てる</li>
+</ul>
+
+<h2>3. 直したあとの期待結果</h2>
+<table>
+  <tr><th>入力</th><th>字幕の表示</th><th>照合用テキスト</th></tr>
+  <tr><td><code>11⇥一応大手と言われる|ゼネコンに入社し</code></td><td>一応大手と言われる<br>ゼネコンに入社し</td><td><code>一応大手と言われる ゼネコンに入社し</code></td></tr>
+  <tr><td><code>38⇥[女性の悲鳴]|ん？</code></td><td>[女性の悲鳴]<br>ん？</td><td><code>ん？</code></td></tr>
+  <tr><td><code>3⇥[戦闘機のエンジン音]</code></td><td>[戦闘機のエンジン音]</td><td>なし（効果音として独立）</td></tr>
+</table>
+<p>番号を外し <code>|</code> を改行にしたものを今の変換に通して試し、台詞279件・改行あり72件になることは確認した。
+空白と改行を除いた本文は、<code>転スラ_正解字幕.csv</code> の字幕列と279件すべて一致する。音声認識との照合の結果は7章に書く。</p>
+
+<h2>4. 触るファイル</h2>
+<table>
+  <tr><th>ファイル</th><th>変更内容</th></tr>
+  <tr><td><code>src/matching.py</code></td><td><code>script_csv_from_text</code> の下請け（<code>_script_entries</code>・<code>_join_record</code>）に2つの処理を足す</td></tr>
+  <tr><td><code>tests/test_format_conversion.py</code></td><td>テストを追加する</td></tr>
+  <tr><td><code>README.md</code>・<code>templates/step2.html</code></td><td>書き方の説明に <code>|</code> と番号を足す</td></tr>
+</table>
+<p>新しいライブラリは使わない。</p>
+
+<h2>5. 範囲外</h2>
+<ul>
+  <li>全角の <code>｜</code>（ファイルに1つも無い。本文の文字として残す）</li>
+  <li>台本CSV（<code>.csv</code>）の中の <code>|</code>（CSV はセル内改行をそのまま書ける）</li>
+  <li><code>|</code> を文字として字幕に表示すること（<code>.txt</code> では必ず改行になる）</li>
+  <li>心の声の <code>&lt;…&gt;</code>（20行）。今までどおり本文として残す</li>
+</ul>
+
+<h2>6. ToDo</h2>
+<div class="phase"><h3>フェーズ1: テストを先に書く</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く（<code>|</code> が改行になる／前後の空白が落ちる／<code>|</code> だけの行は捨てる／話者名は1行目だけで判定／全行に番号があれば外す／番号の無い行が混ざれば外さない／本文の数字は残る／番号だけの行は捨てる／番号付きの効果音の行が効果音と判定される）</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td>実行して落ちることを確認し、出力を見せる</td><td><span class="status done">完了</span></td></tr>
+</table></div>
+<div class="phase"><h3>フェーズ2: 実装</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>3</td><td><code>|</code> を改行にする</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td>行頭の番号を外す</td><td><span class="status done">完了</span></td></tr>
+</table></div>
+<div class="phase"><h3>フェーズ3: 仕上げ</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>5</td><td>実物の <code>転スラ_書き起こし.txt</code> を変換し、279件・改行72件・番号と <code>|</code> の残り0件を確かめる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>6</td><td>実物で照合から SRT まで通し、2行表示になることを確かめる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>7</td><td>全テストと ruff を通す</td><td><span class="status done">完了</span></td></tr>
+<tr><td>8</td><td>README と Step 2 の画面の説明を更新する</td><td><span class="status done">完了</span></td></tr>
+</table></div>
+
+<h2>7. 実装の結果（2026-12-22）</h2>
+<p>実物の <code>転スラ_書き起こし.txt</code> と、手元にあった音声認識 <code>temp/転スラ音声認識.srt</code> を Mac で照合した。変更前と変更後で、同じ音声認識・同じ設定を使った。</p>
+<table>
+  <tr><th>項目</th><th>変更前</th><th>変更後</th></tr>
+  <tr><td>台詞の件数</td><td>279</td><td>279</td></tr>
+  <tr><td>改行を含む台詞</td><td>0</td><td class="verdict-ok">72</td></tr>
+  <tr><td>番号が残った台詞 / <code>|</code> が残った台詞</td><td>279 / 72</td><td class="verdict-ok">0 / 0</td></tr>
+  <tr><td>マッチした組</td><td>192</td><td class="verdict-ok">217</td></tr>
+  <tr><td>マッチした台詞</td><td>236 / 279 (84.6%)</td><td class="verdict-ok">244 / 279 (87.5%)</td></tr>
+</table>
+<ul>
+  <li>SRT は252件。<code>|</code> とタブの残りは0件で、折り返しは改行として出る</li>
+  <li>3行になる字幕が2件ある。照合で2つの台詞が1つの字幕にまとまり、それぞれの改行が残るため。台詞をまとめる動きは以前からのもので、今回は変えていない</li>
+  <li>全テスト944件（うち新規13件）と <code>ruff check</code> が通過。新規のうち3件（全角の縦棒／番号の無い行が混ざる／タブの無い数字）は、消してはいけないものを見張るテストなので、実装前から通っていた</li>
+  <li>Spark 実機と Web 画面からの通しは行っていない</li>
+</ul>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>

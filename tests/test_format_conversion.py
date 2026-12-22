@@ -10,6 +10,7 @@ import io
 import logging
 
 from src.matching import script_csv_from_text
+from src.subtitle.sound_effects import is_sound_only
 from src.transcription import rebuild_srt_from_csv
 
 TRANSCRIPT_HEADER = "start,end,speaker,text\n"
@@ -244,3 +245,73 @@ class Test書き起こしテキストのセル内改行:
             script_csv_from_text(text.encode("utf-8"))
 
         assert caplog.text == ""
+
+
+def _台詞の一覧(text: str) -> list[str]:
+    rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+    return [row[4] for row in rows]
+
+
+class Test書き起こしテキストの縦棒の改行:
+    """半角の ``|`` は、1つの字幕を折り返して表示する位置を表す。"""
+
+    def test_縦棒が本文の改行になる(self):
+        assert _台詞の一覧("一応大手と言われる|ゼネコンに入社し") == [
+            "一応大手と言われる\nゼネコンに入社し"
+        ]
+
+    def test_縦棒の前後の空白は落ちる(self):
+        assert _台詞の一覧("先輩！ | ん？") == ["先輩！\nん？"]
+
+    def test_縦棒だけの行は捨てられる(self):
+        assert _台詞の一覧("平和だな\n|\n大学を出て") == ["平和だな", "大学を出て"]
+
+    def test_全角の縦棒は本文に残る(self):
+        assert _台詞の一覧("あ｜い") == ["あ｜い"]
+
+    def test_話者名は縦棒の前だけで判定される(self):
+        text = "大賢者: 確認しました|結果: 成功"
+
+        rows = _read_script_rows(script_csv_from_text(text.encode("utf-8")))[1:]
+
+        assert rows[0][3:] == ["大賢者", "確認しました\n結果: 成功"]
+
+
+class Test書き起こしテキストの行番号:
+    """すべての台詞が「数字＋タブ」で始まるときだけ、番号を取り除く。"""
+
+    def test_全行に番号があれば取り除かれる(self):
+        assert _台詞の一覧("1\t平和だな\n2\t大学を出て") == ["平和だな", "大学を出て"]
+
+    def test_空行が混ざっていても番号は取り除かれる(self):
+        assert _台詞の一覧("1\t平和だな\n\n2\t大学を出て\n") == [
+            "平和だな",
+            "大学を出て",
+        ]
+
+    def test_番号の無い行が1つでもあれば取り除かれない(self):
+        assert _台詞の一覧("1\t平和だな\n大学を出て") == ["1\t平和だな", "大学を出て"]
+
+    def test_番号の後ろにある本文の数字は残る(self):
+        assert _台詞の一覧("94\t30歳童貞で") == ["30歳童貞で"]
+
+    def test_タブの無い本文の数字は残る(self):
+        assert _台詞の一覧("30歳童貞で\n40近い俺は") == ["30歳童貞で", "40近い俺は"]
+
+    def test_番号だけの行は捨てられる(self):
+        assert _台詞の一覧("1\t平和だな\n2\t\n3\t大学を出て") == [
+            "平和だな",
+            "大学を出て",
+        ]
+
+    def test_番号付きの効果音の行が効果音と判定される(self):
+        台詞 = _台詞の一覧("1\t[街のざわめき]\n2\t平和だな")
+
+        assert is_sound_only(台詞[0])
+
+    def test_番号付きの行でも話者名が分解される(self):
+        rows = _read_script_rows(
+            script_csv_from_text("1\t太郎: こんにちは".encode("utf-8"))
+        )[1:]
+
+        assert rows == [["1", "", "dialogue", "太郎", "こんにちは"]]
