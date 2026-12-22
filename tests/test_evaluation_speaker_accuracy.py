@@ -172,6 +172,37 @@ class Test複数人の行の採点:
         assert (結果.correct, 結果.error) == (0.0, 1.0)
 
 
+class Test話者名が空欄の出力の採点:
+    """生成字幕では、対応する音声認識が無い行の話者名が空欄になる。"""
+
+    def test_空欄は誤りではなく名前なしになる(self):
+        score = score_line(_正解(0, 2, "三上"), [_出力(0, 2, "")], lenient=False)
+
+        assert (score.nameless, score.error, score.unknown) == (1.0, 0.0, 0.0)
+
+    def test_2人の行で1人だけ当てて残りが空欄なら半分が名前なし(self):
+        outputs = [_出力(0, 1, "三上"), _出力(1, 2, "")]
+
+        score = score_line(_正解(0, 2, "三上", "田村"), outputs, lenient=False)
+
+        assert (score.correct, score.nameless) == (0.5, 0.5)
+
+    def test_空欄と不明が混ざったらUnknownになる(self):
+        outputs = [_出力(0, 1, "Unknown_05"), _出力(1, 2, "")]
+
+        score = score_line(_正解(0, 2, "三上", "田村"), outputs, lenient=False)
+
+        assert (score.unknown, score.nameless) == (1.0, 0.0)
+
+    def test_集計に名前なしの割合が出る(self):
+        scores = [
+            score_line(_正解(0, 2, "三上"), [_出力(0, 2, "三上")], lenient=False),
+            score_line(_正解(0, 2, "三上"), [_出力(0, 2, "")], lenient=False),
+        ]
+
+        assert summarize(scores)["nameless"] == 0.5
+
+
 class Testゆるめの採点:
     """不明ラベルを、しきい値を無視した最寄りの話者に置き換えて採点する。"""
 

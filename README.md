@@ -603,6 +603,21 @@ uv run python -m src.evaluation.speaker_accuracy 正解字幕.csv logs/diarizati
 - **厳しめ**は出力そのまま、**ゆるめ**は `Unknown_NN` をしきい値を無視した最寄りの話者（`nearest`）に置き換えて採点する
 - 誤りと Unknown は、照合のしかたで「クラスタ単位」「個別」「多数決」「重なりなし」に分けて数える
 
+### 生成字幕の話者名の正解率
+
+上の認識率は**音声認識（Step 1）**の話者名を測ったものです。書き起こしと照合した後の
+**生成字幕**の話者名は、次のコマンドで測ります。話者名の無い書き起こしを使った場合の、
+見る人に届く字幕の正しさが分かります（書き起こしに話者名があれば、そちらが優先して
+字幕に入るので、話者照合の力を測ったことにはなりません）。
+
+```bash
+uv run python -m src.evaluation.subtitle_speaker_accuracy 正解字幕.csv 対応表.csv --csv 明細.csv
+```
+
+- 渡すのは字幕 SRT ではなく、その元の**対応表 CSV**（SRT は名前を省くので、「前と同じ人」と「名前が空欄」を区別できない）
+- 採点のしかたは上の**厳しめ**と同じ。**ゆるめ**は出ない（対応表に最寄りの話者が無いため）
+- 対応する音声認識が見つからず話者名が空欄の行は「名前なし」に数える
+
 ---
 
 ## プロジェクト構成
@@ -658,7 +673,8 @@ audio-diarization-transcript/
 │   │   └── torch_compat.py     #   torch のバージョン差異の吸収
 │   ├── evaluation/             # 評価用（本処理からは呼ばない）
 │   │   ├── subtitle_timing.py  #   字幕の時刻ずれを正解字幕と比べる
-│   │   └── speaker_accuracy.py #   話者の認識率を正解字幕と比べる
+│   │   ├── speaker_accuracy.py #   音声認識の話者名を正解字幕と比べる
+│   │   └── subtitle_speaker_accuracy.py # 生成字幕の話者名を正解字幕と比べる
 │   ├── whisper_backends/       # 窓口1 の中身（whisper.cpp による文字起こし）
 │   │   ├── backend.py          #   公開API（モデル読み込みと実行）
 │   │   ├── model_ids.py        #   モデル指定 → ggml モデル名

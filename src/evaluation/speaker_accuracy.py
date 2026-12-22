@@ -118,18 +118,23 @@ class OutputLine:
 
 @dataclass(frozen=True)
 class LineScore:
-    """正解字幕1行ぶんの採点結果。correct + error + unknown は 1 か 0。"""
+    """正解字幕1行ぶんの採点結果。
+
+    correct + error + unknown + nameless は 1。出力が無いときだけ 0。
+    """
 
     truth: TruthLine
     correct: float
     error: float
     unknown: float
-    #: 時刻の重なる出力行が無かったか（このとき3つとも 0）
+    #: 時刻の重なる出力行が無かったか（このとき得点はすべて 0）
     no_output: bool
     #: 判定に使った出力行（一番長く重なるもの）の照合方法
     match_method: str
     #: 判定に使った出力の話者名（ゆるめなら置き換え後）
     predicted: tuple
+    #: 出力行はあるが話者名が空欄（生成字幕だけで起きる）
+    nameless: float = 0.0
 
 
 def parse_truth_speakers(raw: str) -> frozenset:
@@ -258,12 +263,19 @@ def score_line(
     correct = hits / len(truth.speakers)
     missed = 1.0 - correct
     has_wrong_name = any(
-        name not in truth.speakers and not is_unidentified(name) for name in predicted
+        name and name not in truth.speakers and not is_unidentified(name)
+        for name in predicted
     )
-    error = missed if has_wrong_name else 0.0
-    unknown = 0.0 if has_wrong_name else missed
+    is_nameless = "" in predicted and not any(is_unidentified(n) for n in predicted)
+    error = unknown = nameless = 0.0
+    if has_wrong_name:
+        error = missed
+    elif is_nameless:
+        nameless = missed
+    else:
+        unknown = missed
     return LineScore(
-        truth, correct, error, unknown, False, longest.match_method, predicted
+        truth, correct, error, unknown, False, longest.match_method, predicted, nameless
     )
 
 
@@ -271,8 +283,8 @@ def summarize(scores: Sequence[LineScore]) -> dict[str, Any]:
     """採点結果をまとめる。
 
     Returns:
-        ``rows``（行数）、``correct`` / ``error`` / ``unknown`` / ``no_output``
-        （割合）、``by_method``（分類ごとの誤り・Unknown の行数）、
+        ``rows``（行数）、``correct`` / ``error`` / ``unknown`` / ``nameless`` /
+        ``no_output``（割合）、``by_method``（分類ごとの誤り・Unknown の行数）、
         ``confusions``（``(正解, 出力)`` ごとの誤りの行数）を持つ辞書。
     """
     rows = len(scores)
@@ -300,6 +312,7 @@ def summarize(scores: Sequence[LineScore]) -> dict[str, Any]:
         "correct": ratio(sum(s.correct for s in scores)),
         "error": ratio(sum(s.error for s in scores)),
         "unknown": ratio(sum(s.unknown for s in scores)),
+        "nameless": ratio(sum(s.nameless for s in scores)),
         "no_output": ratio(sum(1 for s in scores if s.no_output)),
         "by_method": by_method,
         "confusions": dict(confusions),
@@ -310,13 +323,9 @@ def build_report(
     truth_rows: Sequence[dict[str, Any]], outputs: Sequence[OutputLine]
 ) -> list[str]:
     """画面に出す報告の行を作る。"""
-    lines, excluded = prepare_truth(truth_rows)
-    filled_count = sum(1 for line in lines if line.filled)
+    lines, _ = prepare_truth(truth_rows)
     report = [
-        f"採点した行: {len(lines)} 行（正解字幕 {len(truth_rows)} 行のうち）",
-        "  外した行: "
-        + " / ".join(f"{reason} {count}" for reason, count in excluded.items()),
-        f"  話者欄が空で、直前の話者で埋めた行: {filled_count}",
+        *describe_truth(truth_rows),
         "",
         f"{'':<16}{'正解':>8}{'誤り':>8}{'Unknown':>9}{'出力なし':>8}",
     ]
@@ -325,22 +334,42 @@ def build_report(
         summary = summarize([score_line(t, outputs, lenient) for t in lines])
         summaries[title] = summary
         report.append(
-            f"{title:<16}{_percent(summary['correct']):>8}"
-            f"{_percent(summary['error']):>8}{_percent(summary['unknown']):>9}"
-            f"{_percent(summary['no_output']):>8}"
+            f"{title:<16}{format_percent(summary['correct']):>8}"
+            f"{format_percent(summary['error']):>8}{format_percent(summary['unknown']):>9}"
+            f"{format_percent(summary['no_output']):>8}"
         )
     for title, summary in summaries.items():
         report += ["", f"誤り・Unknown の照合方法別（{title}、行数）"]
         for group, counts in summary["by_method"].items():
-            error, unknown = _count(counts["error"]), _count(counts["unknown"])
+            error, unknown = (
+                format_count(counts["error"]),
+                format_count(counts["unknown"]),
+            )
             report.append(f"  {group:<10} 誤り {error:>5}  Unknown {unknown:>5}")
         report.append(f"誤りの内訳（{title}、正解 → 出力）")
-        confusions = sorted(summary["confusions"].items(), key=lambda kv: -kv[1])
-        report += [
-            f"  {truth} → {predicted}  {_count(count)}"
-            for (truth, predicted), count in confusions
-        ] or ["  なし"]
+        report += describe_confusions(summary)
     return report
+
+
+def describe_truth(truth_rows: Sequence[dict[str, Any]]) -> list[str]:
+    """採点した行・外した行・話者を埋めた行の数を、報告の行にする。"""
+    lines, excluded = prepare_truth(truth_rows)
+    filled_count = sum(1 for line in lines if line.filled)
+    return [
+        f"採点した行: {len(lines)} 行（正解字幕 {len(truth_rows)} 行のうち）",
+        "  外した行: "
+        + " / ".join(f"{reason} {count}" for reason, count in excluded.items()),
+        f"  話者欄が空で、直前の話者で埋めた行: {filled_count}",
+    ]
+
+
+def describe_confusions(summary: dict[str, Any]) -> list[str]:
+    """誤りの内訳（正解 → 出力）を、多い順の報告の行にする。"""
+    confusions = sorted(summary["confusions"].items(), key=lambda kv: -kv[1])
+    return [
+        f"  {truth} → {predicted}  {format_count(count)}"
+        for (truth, predicted), count in confusions
+    ] or ["  なし"]
 
 
 def write_detail_csv(
@@ -365,10 +394,10 @@ def write_detail_csv(
                 "・".join(strict.predicted),
                 strict.match_method,
                 nearest.nearest if nearest is not None else "",
-                _count(strict.correct),
-                _verdict(strict),
-                _count(lenient.correct),
-                _verdict(lenient),
+                format_count(strict.correct),
+                verdict(strict),
+                format_count(lenient.correct),
+                verdict(lenient),
             ]
         )
     write_rows(Path(path), rows)
@@ -405,7 +434,7 @@ def _longest_output(
     return max(overlapping, key=lambda o: _overlap(truth, o))
 
 
-def _verdict(score: LineScore) -> str:
+def verdict(score: LineScore) -> str:
     """明細に出す判定の言葉。"""
     if score.no_output:
         return "出力なし"
@@ -413,7 +442,9 @@ def _verdict(score: LineScore) -> str:
         return "正解"
     if score.correct > 0:
         return "一部正解"
-    return "誤り" if score.error > 0 else "Unknown"
+    if score.error > 0:
+        return "誤り"
+    return "名前なし" if score.nameless > 0 else "Unknown"
 
 
 def _log_time_to_seconds(time_str: str) -> float:
@@ -421,11 +452,12 @@ def _log_time_to_seconds(time_str: str) -> float:
     return time_str_to_seconds(colon_ms_to_comma_ms(time_str))
 
 
-def _percent(value: float) -> str:
+def format_percent(value: float) -> str:
+    """割合を表示用のパーセントにする。"""
     return f"{value * 100:.1f}%"
 
 
-def _count(value: float) -> str:
+def format_count(value: float) -> str:
     """行数を表示用にする。複数話者の行で 0.5 などの端数が出る。"""
     return f"{value:g}"
 

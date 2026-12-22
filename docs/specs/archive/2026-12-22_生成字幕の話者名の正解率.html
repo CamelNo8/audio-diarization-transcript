@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕様書: 生成字幕の話者名の正解率</title>
+<style>
+  :root {
+    --blue-900: #0017c1; --blue-1000: #00118f; --blue-50: #e8f1fe; --blue-100: #d9e6ff;
+    --gray-50: #f2f2f2; --gray-100: #e6e6e6; --gray-200: #cccccc; --gray-536: #767676;
+    --gray-800: #333333; --gray-900: #1a1a1a;
+    --green-800: #197a4b; --green-50: #e6f5ec; --red-800: #ec0000; --yellow-900: #927200;
+    --yellow-300: #ffd43d;
+  }
+  body {
+    font-family: "Noto Sans JP", "Hiragino Sans", sans-serif;
+    color: var(--gray-800); line-height: 1.7; letter-spacing: 0.02em;
+    margin: 0; padding: 0 16px 64px; background: #fff;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header.page { border-bottom: 4px solid var(--blue-900); padding: 32px 0 16px; margin-bottom: 32px; }
+  h1 { font-size: 32px; line-height: 1.5; letter-spacing: 0.01em; margin: 0 0 8px; color: var(--gray-900); }
+  .meta { color: var(--gray-536); font-size: 14px; }
+  h2 { font-size: 24px; line-height: 1.5; margin: 48px 0 16px; padding-left: 12px; border-left: 6px solid var(--blue-900); }
+  h3 { font-size: 18px; line-height: 1.6; margin: 32px 0 8px; }
+  p, li { font-size: 16px; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 15px; }
+  th, td { border: 1px solid var(--gray-200); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 700; }
+  code { background: var(--gray-50); padding: 2px 6px; border-radius: 4px; font-family: "Noto Sans Mono", monospace; font-size: 14px; }
+  pre { background: var(--gray-50); padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .banner { border: 3px solid var(--blue-900); border-radius: 12px; padding: 16px 24px; margin: 24px 0; }
+  .banner.warn { border-color: var(--yellow-900); }
+  .banner.note { border-color: var(--gray-536); }
+  .banner h3 { margin-top: 0; }
+  .status { display: inline-block; font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; border: 2px solid; }
+  .status.todo { color: var(--gray-536); border-color: var(--gray-536); }
+  .status.doing { color: var(--blue-900); border-color: var(--blue-900); background: var(--blue-50); }
+  .status.done { color: var(--green-800); border-color: var(--green-800); background: var(--green-50); }
+  .status.hold { color: var(--yellow-900); border-color: var(--yellow-900); }
+  .phase { margin: 32px 0; border: 1px solid var(--gray-200); border-radius: 12px; overflow: hidden; }
+  .phase > h3 { margin: 0; padding: 12px 16px; background: var(--gray-50); border-bottom: 1px solid var(--gray-200); font-size: 17px; }
+  .phase table { margin: 0; border: none; }
+  .phase table th:first-child, .phase table td:first-child { width: 72px; }
+  .phase table th:last-child, .phase table td:last-child { width: 104px; }
+  footer.page { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--gray-200); color: var(--gray-536); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="page">
+  <h1>生成字幕の話者名の正解率</h1>
+  <p class="meta">2026-12-22 ／ ステータス: <span class="status done">完了</span>（2026-12-22 チャットで「正解字幕と音声認識」「正解字幕と生成字幕」の比較を依頼。音声認識と生成字幕の比較は不要と決定）</p>
+</header>
+
+<h2>1. 目的</h2>
+<p>研究の対象は「台本が無く、プロが書き起こした<strong>話者名の無いテキスト</strong>と音声認識を照合する」場合。生成字幕の話者名はすべて話者照合で付けたものになるので、その正解率を測る。</p>
+<table>
+  <tr><th>比較</th><th>分かること</th><th>コマンド</th></tr>
+  <tr><td>正解字幕 × 音声認識（Step 1 のログ）</td><td>話者照合そのものの力</td><td><code>src.evaluation.speaker_accuracy</code>（今あるもの。計算は変えない）</td></tr>
+  <tr><td>正解字幕 × 生成字幕</td><td>見る人に届く字幕の話者名の正しさ</td><td><code>src.evaluation.subtitle_speaker_accuracy</code>（新しく作る）</td></tr>
+</table>
+
+<h2>2. 仕様</h2>
+<ul>
+  <li>生成字幕は <strong>SRT ではなく、その元の対応表 CSV</strong> を読む。SRT は「直前と同じ話者」と「話者名が空欄」のどちらも名前を省くので、区別できないため</li>
+  <li>字幕になる行は、字幕を作る処理と同じ関数（<code>load_subtitle_data</code>）で選ぶ。字幕にしない行は採点に入らない</li>
+  <li>採点する行・空欄の埋め方・時刻の対応づけ・複数人の行の得点は、音声認識の採点と同じ関数を使う（2つの数字を比べられるようにするため）</li>
+  <li>対応する音声認識が無く話者名が空欄の行は、誤り・Unknown と分けて<strong>「名前なし」</strong>と数える</li>
+  <li>対応表に最寄りの話者（nearest）は無いので、「ゆるめ」は出さない（厳しめだけ）</li>
+  <li><code>--csv</code> で正解1行ごとの明細を書き出せる</li>
+  <li>字幕にできる行が1つも無い（ファイルが無い・列が違うなど）ときはエラーにする</li>
+</ul>
+
+<h2>3. 変更内容</h2>
+<ul>
+  <li><code>src/evaluation/speaker_accuracy.py</code>: 採点結果に「名前なし」を足す（音声認識のログには空欄が無いので、今までの結果は変わらない）</li>
+  <li><code>src/evaluation/subtitle_speaker_accuracy.py</code>: 新規</li>
+  <li><code>README.md</code>: 使い方を足す</li>
+</ul>
+
+<h2>4. やらないこと</h2>
+<ul><li>音声認識と生成字幕の比較</li><li>本文の文字の正しさの採点</li></ul>
+
+<h2>5. ToDo</h2>
+<div class="phase"><h3>フェーズ1</h3><table><tr><th>#</th><th>やること</th><th>状態</th></tr>
+<tr><td>1</td><td>失敗するテストを書く</td><td><span class="status done">完了</span></td></tr>
+<tr><td>2</td><td>実装する</td><td><span class="status done">完了</span></td></tr>
+<tr><td>3</td><td>全テスト・<code>ruff check</code>・README をそろえる</td><td><span class="status done">完了</span></td></tr>
+<tr><td>4</td><td>転スラ第1話の、同じ1回の処理の出力（ユーザーが Web で Step 1〜3 を流したもの）で、2つの比較を測って記録する</td><td><span class="status done">完了</span></td></tr></table></div>
+<h2>6. 測定結果（転スラ第1話・2026-12-22、269行、厳しめ）</h2>
+<p>ユーザーが Web で Step 1〜3 を通して流した出力（09:12〜09:17、話者の人数 8）を使った。書き起こしは話者名なし（.txt）。</p>
+<table>
+  <tr><th>比較</th><th>正解</th><th>誤り</th><th>Unknown</th><th>名前なし</th><th>出力なし</th></tr>
+  <tr><td>正解字幕 × 音声認識</td><td>71.7%</td><td>8.2%</td><td>14.9%</td><td>―</td><td>5.2%</td></tr>
+  <tr><td>正解字幕 × 生成字幕</td><td>70.3%</td><td>5.9%</td><td>13.4%</td><td>7.4%</td><td>3.0%</td></tr>
+</table>
+<ul>
+  <li>音声認識のゆるめは 78.8%</li>
+  <li>前回の CLI の結果（72.5%／78.4%）と違うのは、話者の人数の指定の違いによる。前回は指定なしで7クラスタ、今回は8クラスタ。人数に 8 を指定して話者分離だけを流すと、今回の出力と区間数・長さが一致することを確かめた（ログには人数の指定が残らない）</li>
+</ul>
+
+<footer class="page">全ToDoが完了したら <code>docs/specs/archive/</code> へ移す。</footer>
+</div>
+</body>
+</html>
